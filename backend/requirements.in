@@ -1,0 +1,9 @@
+fastapi==0.119.1
+uvicorn[standard]==0.38.0
+SQLAlchemy==2.0.44
+alembic==1.17.0
+psycopg[binary]==3.2.12
+argon2-cffi==25.1.0
+pytest==8.4.2
+httpx==0.28.1
+websockets==15.0.1

@@ -1,0 +1,197 @@
+import copy
+import random
+import pytest
+from app.game import *
+
+def cards(s): return s.split()
+def h3(stacks=(1000,1000,1000),button=1):
+    return start_hand([(str(i+1),i+1,n) for i,n in enumerate(stacks)],button,DEFAULT_CONFIG,100)
+def choose(h,action,target=None): act(h,h['actor'],action,target,101)
+def drain(h,rng):
+    steps=0
+    while h['status']!='SETTLED':
+        u=h['actor']; l=legal(h,u); a=rng.choice(l['actions'])
+        if a in ('BET_TO','RAISE_TO'):
+            lo=int(l['minRaiseTo']); hi=int(l['maxRaiseTo']); target=str(rng.randint(lo,hi))
+        else: target=None
+        choose(h,a,target); steps+=1
+        assert steps<300
+        assert all(p['stack']>=0 for p in h['players'].values())
+        assert sum(p['stack'] for p in h['players'].values())+h['pot']==sum(p['initial'] for p in h['players'].values())
+    return h
+
+@pytest.mark.parametrize('a,b',[
+('As 2d 3h 4c 5s','2s 3d 4h 5c 6s'),
+('As Ad Kc Qh Js','As Ad Kc Qh Ts'),
+('As Ks 9s 5s 2s','Ah Kh 8h 7h 6h'),
+('As Ad Ks Kd Qh','Ah Ac Kh Kc Jh'),
+('As Ad Ac Ks Kd','Ks Kd Kc As Ad'),
+('As Ks Qs Js Ts','9h Th Jh Qh Kh'),
+])
+def test_rank_comparison(a,b):
+    ra,rb=rank5(cards(a)),rank5(cards(b))
+    if a.startswith('As 2d'): assert ra<rb
+    else: assert ra>rb
+
+def test_best_seven_and_board_tie():
+    assert evaluate(cards('As Ad Ac Ks Kd Kc 2h'))==(6,14,13)
+    board=cards('As Ks Qs Js Ts')
+    assert evaluate(board+cards('2c 3h'))==evaluate(board+cards('Ad Ah'))==(8,14)
+
+def test_raise_to_deducts_only_difference_and_minimum():
+    h=h3(); assert h['actor']=='1'
+    choose(h,'RAISE_TO','30')
+    assert legal(h,'2')['minRaiseTo']=='50'
+    choose(h,'RAISE_TO','50')
+    assert h['players']['2']['stack']==950
+    assert h['players']['2']['street']==50
+
+def test_bb_option_and_reset_street():
+    h=h3();choose(h,'CALL');choose(h,'CALL')
+    assert h['actor']=='3' and h['status']=='PREFLOP'
+    choose(h,'CHECK')
+    assert h['status']=='FLOP' and h['actor']=='2'
+    assert all(p['street']==0 for p in h['players'].values())
+    assert [h['players'][u]['committed'] for u in ['1','2','3']]==[10,10,10]
+    assert h['cursor']==10 and len(h['burn'])==1
+
+def test_illegal_actions_have_no_changes():
+    for uid,action,target in [('2','CALL',None),('1','CHECK',None),('1','RAISE_TO','15'),('1','RAISE_TO','1001'),('1','RAISE_TO','1e3')]:
+        h=h3(); before=copy.deepcopy(h)
+        with pytest.raises(RuleError):act(h,uid,action,target,101)
+        assert h==before
+
+def test_short_raises_and_individual_reopening():
+    h=start_hand([(str(i),i,1000) for i in range(1,6)],1,DEFAULT_CONFIG,0)
+    # Set independent postflop state for explicit TDA examples.
+    h['status']='FLOP';h['currentBet']=100;h['lastRaise']=100
+    for p in h['players'].values(): p.update(street=100,committed=100,gross=100,actedAt=100,reopen=100,stack=900)
+    h['players']['2'].update(street=0,committed=0,gross=0,actedAt=None,stack=140)
+    set_actor(h,'2',0);choose(h,'ALL_IN')
+    set_actor(h,'1',0)
+    assert not legal(h,'1')['raiseAllowed']
+    h['players']['3'].update(street=0,actedAt=None,stack=180);set_actor(h,'3',0);choose(h,'ALL_IN')
+    set_actor(h,'1',0);assert not legal(h,'1')['raiseAllowed']
+    h['players']['4'].update(street=0,actedAt=None,stack=200);set_actor(h,'4',0);choose(h,'ALL_IN')
+    set_actor(h,'1',0);assert legal(h,'1')['raiseAllowed'] and legal(h,'1')['minRaiseTo']=='300'
+
+def test_short_first_bet_checker_and_unacted():
+    h=h3();h.update(status='FLOP',currentBet=0,lastRaise=10)
+    for p in h['players'].values():p.update(street=0,actedAt=None,reopen=10)
+    set_actor(h,'1',0);choose(h,'CHECK')
+    h['players']['2']['stack']=5;set_actor(h,'2',0);choose(h,'ALL_IN')
+    set_actor(h,'3',0);assert legal(h,'3')['minRaiseTo']=='15' and legal(h,'3')['raiseAllowed']
+    set_actor(h,'1',0);assert not legal(h,'1')['raiseAllowed']
+    set_actor(h,'3',0);choose(h,'RAISE_TO','15')
+    assert legal(h,'1')['raiseAllowed'] and legal(h,'1')['minRaiseTo']=='25'
+
+def test_side_pots_refund_and_no_folded_eligibility():
+    h=h3();h['transfers']=[]
+    for u,n in zip(['1','2','3'],[100,300,500]):h['players'][u].update(committed=n,street=n,gross=n,stack=1000-n)
+    h['pot']=900;refund_excess(h)
+    assert h['players']['3']['refund']==200
+    pots=build_pots(h)
+    assert [(p['amount'],p['eligible']) for p in pots]==[(300,['1','2','3']),(400,['2','3'])]
+    h['players']['1']['folded']=True
+    assert build_pots(h)[0]['eligible']==['2','3']
+
+def test_different_winners_each_pot_and_odd_chip():
+    h=h3();h['board']=cards('2c 3d 7h 8s 9c')
+    for u,hole,n in [('1','As Ad',100),('2','Ks Kd',300),('3','Qs Qd',500)]:
+        h['players'][u].update(hole=cards(hole),committed=n,gross=n,street=n,stack=1000-n)
+    h['pot']=900;settle(h)
+    assert h['players']['1']['payout']==300 and h['players']['2']['payout']==400 and h['players']['3']['refund']==200
+    before=copy.deepcopy(h);settle(h);assert before==h
+    h=h3();h['board']=cards('As Ks Qs Js Ts')
+    for p in h['players'].values():p.update(committed=5,gross=5,stack=995,street=5)
+    h['players']['1']['folded']=True;h['pot']=15;settle(h)
+    assert h['players']['2']['payout']==8 and h['players']['3']['payout']==7
+
+def test_fold_winner_not_revealed_and_exit_allin_preserves():
+    h=h3();choose(h,'FOLD');choose(h,'FOLD')
+    assert h['status']=='SETTLED' and not h['board'] and not h['players']['3']['revealed']
+    assert filtered_hand(h,'1')['players']['3']['hole']==[None,None]
+    assert filtered_hand(h,'observer')['players']['3']['hole']!=[None,None]
+    h=h3((10,10,10));choose(h,'ALL_IN')
+    p=h['players']['1'];force_fold(h,'1',100)
+    assert not p['folded']
+
+def test_allin_runout_does_not_skip_owing_stack():
+    h=h3((20,10,10));choose(h,'ALL_IN')
+    assert h['status']=='PREFLOP' and h['actor']=='2'
+    choose(h,'ALL_IN')
+    assert h['status']=='SETTLED' and len(h['board'])==5 and len(h['burn'])==3
+    assert all(p['revealed'] for p in h['players'].values())
+
+def test_visibility_and_no_secret_keys():
+    h=h3();out=filtered_hand(h,'1')
+    assert 'deck' not in out and 'burn' not in out and 'cursor' not in out
+    assert out['players']['1']['hole']==h['players']['1']['hole']
+    assert out['players']['2']['hole']==[None,None]
+    h['players']['1']['folded']=True
+    assert filtered_hand(h,'1')['players']['2']['hole']==[None,None]
+    assert all(None not in p['hole'] for p in filtered_hand(h,'viewer')['players'].values())
+
+def test_bigint_natural_award():
+    h=h3((1_000_000_000,)*3)
+    h['board']=cards('2c 3d 7h 8s 9c')
+    for u,hole in [('1','As Ad'),('2','Ks Kd'),('3','Qs Qd')]:h['players'][u].update(hole=cards(hole),stack=0,committed=LIMIT,gross=LIMIT,street=LIMIT)
+    h['pot']=LIMIT*3;settle(h)
+    assert h['players']['1']['stack']==3_000_000_000
+
+def test_10000_random_hands_conserve_and_unique():
+    for seed in range(10000):
+        rng=random.Random(seed);count=rng.randint(2,12)
+        deck=[r+s for r in RANKS for s in SUITS];rng.shuffle(deck)
+        h=start_hand([(str(i),i,rng.randint(10,3000)) for i in range(1,count+1)],rng.randint(1,count),DEFAULT_CONFIG,0,deck)
+        try:
+            drain(h,rng)
+            used=[c for p in h['players'].values() for c in p['hole']]+h['board']+h['burn']
+            assert len(used)==len(set(used))==h['cursor']
+            assert h['pot']==0 and sum(p['net'] for p in h['players'].values())==0
+        except Exception as exc: raise AssertionError(f'失败种子 {seed}: {exc}') from exc
+
+def test_winner_can_choose_reveal_without_revealing_folders_or_changing_chips():
+    h=h3()
+    with pytest.raises(RuleError): reveal_player(h,'1')
+    choose(h,'FOLD');choose(h,'FOLD')
+    assert can_reveal_player(h,'3') and can_reveal_player(h,'1')
+    assert filtered_hand(h,'1')['players']['3']['hole']==[None,None]
+    with pytest.raises(RuleError):reveal_player(h,'observer')
+    before=[p['stack'] for p in h['players'].values()];transfers=copy.deepcopy(h['transfers'])
+    reveal_player(h,'3')
+    assert not can_reveal_player(h,'3')
+    assert filtered_hand(h,'1')['players']['3']['hole']==h['players']['3']['hole']
+    assert filtered_hand(h,'3')['players']['1']['hole']==[None,None]
+    reveal_player(h,'1')
+    assert filtered_hand(h,'3')['players']['1']['hole']==h['players']['1']['hole']
+    assert before==[p['stack'] for p in h['players'].values()] and transfers==h['transfers']
+    h=h3();drain(h,random.Random(42))
+    if sum(not p['folded'] for p in h['players'].values())>1:
+        assert all(not can_reveal_player(h,u) for u,p in h['players'].items() if not p['folded'])
+
+
+def test_heads_up_only_big_blind_and_full_action_clock():
+    h=start_hand([('a',2,500),('b',9,500)],2,DEFAULT_CONFIG,100)
+    assert h['sbSeat'] is None and h['sb']==0 and h['bbSeat']==9
+    assert h['players']['a']['gross']==0 and h['players']['b']['gross']==10 and h['pot']==10
+    assert h['actor']=='a' and h['actionStartsAt']==h['dealUntil']
+    assert h['actionDeadline']-h['actionStartsAt']==30
+    assert h['dealUntil']>100 and h['dealOrder']==['b','a']
+    act(h,'a','CALL',None,102)
+    act(h,'b','CHECK',None,102)
+    assert h['status']=='FLOP' and h['actor']=='b'
+    assert len(h['boardDealtAt'])==3 and len(set(h['boardDealtAt']))==3
+    assert h['actionStartsAt']==h['boardUntil'] and h['actionDeadline']-h['actionStartsAt']==30
+    while h['status']!='SETTLED':
+        l=legal(h,h['actor']);act(h,h['actor'],'CHECK' if 'CHECK' in l['actions'] else 'CALL',None,110)
+    assert sum(p['net'] for p in h['players'].values())==0
+
+def test_all_in_runout_deals_each_board_card_in_order():
+    h=start_hand([('a',1,10),('b',8,10)],1,DEFAULT_CONFIG,100)
+    act(h,'a','ALL_IN',None,102)
+    assert h['status']=='SETTLED' and len(h['board'])==5
+    assert all(b>a for a,b in zip(h['boardDealtAt'],h['boardDealtAt'][1:]))
+    assert h['boardDealtAt'][0]>=h['dealUntil']
+    assert h['boardUntil']>h['boardDealtAt'][-1]
+    assert sum(p['stack'] for p in h['players'].values())==20

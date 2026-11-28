@@ -1,0 +1,11 @@
+.git
+.env
+**/node_modules
+**/__pycache__
+backups
+test-results
+playwright-report
+
+.env.*
+artifacts
+交付报告.md

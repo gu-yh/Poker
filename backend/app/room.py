@@ -1,0 +1,113 @@
+import secrets
+from .game import *
+
+def member(r,uid,now):
+    if uid not in r['members']:
+        r['members'][uid]=dict(inRoom=True,epoch=0,online=False,lastSeen=now,disconnectedAt=now,leaveRequested=False)
+    return r['members'][uid]
+
+def cancel_start(r):
+    if r['phase']=='STARTING': r.update(phase='WAITING',deadline=None)
+
+def reevaluate(r,users,now):
+    if r['phase'] not in ('WAITING','STARTING'): return
+    seats=list(r['seats'].values())
+    eligible=len(seats)>=2 and all(s['ready'] and r['members'][s['userId']]['online'] and
+                r['members'][s['userId']]['inRoom'] and not s['sitOut'] and
+                users[s['userId']].balance>=r['config']['bigBlind'] and not users[s['userId']].disabled and not users[s['userId']].deleted for s in seats)
+    if not eligible or r['paused'] or r.get('maintenance') or now<r.get('recoveryUntil',0): cancel_start(r); return
+    if r['phase']=='WAITING': r.update(phase='STARTING',deadline=now+r['config']['startCountdownSeconds'])
+
+def on_settled(r,now):
+    if r['phase']=='PLAYING' and r['hand']['status']=='SETTLED':
+        r.update(phase='RESULT',deadline=max(now,r['hand'].get('boardUntil',0),r['hand'].get('dealUntil',0))+r['config']['resultDisplaySeconds'])
+        log(r,'本手结算完成，展示结果')
+
+def command(r,users,uid,c,payload,now):
+    u=users[uid]; m=member(r,uid,now); s=seat_for(r,uid); c=c.upper()
+    if c=='ENTER_ROOM':
+        require(sum(m['online'] and m['inRoom'] for m in r['members'].values())<50 or m['inRoom'],'ROOM_FULL','房间已满（50人）')
+        m.update(inRoom=True,leaveRequested=False)
+    else:
+        require(m['inRoom'],'NOT_IN_ROOM','请先重新进入房间')
+        if c=='TAKE_SEAT':
+            require(not involved(r,uid),'HAND_IN_PROGRESS','本手参与者不能换座')
+            no=payload.get('seatNo')
+            require(type(no) is int and 1<=no<=r['config']['maxSeats'],'INVALID_SEAT','座位号无效',422)
+            require(str(no) not in r['seats'],'SEAT_TAKEN','该座位已被占用')
+            require(not s,'ALREADY_SEATED','你已有座位')
+            cancel_start(r)
+            r['seats'][str(no)]=dict(userId=uid,seatNo=no,ready=False,readyDeadline=now+r['config']['readyTimeoutSeconds'],waiting=r['phase'] in ('PLAYING','RESULT'),sitOut=False)
+        elif c in ('READY','CANCEL_READY'):
+            require(s is not None,'NO_SEAT','请先选择空座')
+            require(not involved(r,uid),'HAND_IN_PROGRESS','对局中不能更改准备')
+            cancel_start(r)
+            if c=='READY':
+                require(u.balance>=r['config']['bigBlind'],'INSUFFICIENT_CHIPS','筹码不足，请买入或观战',422)
+                s.update(ready=True,readyDeadline=None,sitOut=False)
+            else: s.update(ready=False,readyDeadline=now+r['config']['readyTimeoutSeconds'])
+        elif c in ('LEAVE_SEAT','SPECTATE','LEAVE_ROOM'):
+            cancel_start(r)
+            if involved(r,uid):
+                if s: s['sitOut']=True
+                if c=='LEAVE_ROOM': force_fold(r['hand'],uid,now)
+            elif s: del r['seats'][str(s['seatNo'])]
+            if c=='LEAVE_ROOM': m.update(inRoom=False,leaveRequested=True)
+        elif c=='SHOW_CARDS':
+            reveal_player(r.get('hand'),uid)
+            log(r,f'{u.nickname} 选择亮出手牌')
+        elif c=='ACT':
+            require(involved(r,uid),'NO_ACTIVE_HAND','你未参与当前手牌')
+            act(r['hand'],uid,payload.get('action'),payload.get('targetTotal'),now)
+            p=r['hand']['players'][uid]; log(r,f'{u.nickname} {p["lastAction"]} · 本轮 {p["street"]}')
+        else: raise RuleError('UNKNOWN_COMMAND','不支持的命令',422)
+    on_settled(r,now)
+    reevaluate(r,users,now)
+
+def tick(r,users,now):
+    if now<r.get('recoveryUntil',0) or r.get('maintenance'): return False
+    changed=False
+    if r.get('recoveryUntil'):
+        r['recoveryUntil']=0; changed=True
+    for uid,m in r['members'].items():
+        if m['online'] and now-m['lastSeen']>=30:
+            m.update(online=False,disconnectedAt=now); s=seat_for(r,uid)
+            if s and not involved(r,uid): s['ready']=False
+            cancel_start(r); changed=True
+    for no,s in list(r['seats'].items()):
+        uid=s['userId']; m=r['members'][uid]
+        if involved(r,uid): continue
+        if (not m['online'] and now-(m.get('disconnectedAt') or now)>=60) or m['leaveRequested'] or users[uid].disabled or users[uid].deleted or (m['online'] and not s['ready'] and s['readyDeadline'] and now>=s['readyDeadline']):
+            del r['seats'][no]; cancel_start(r); changed=True
+    if active(r):
+        h=r['hand']
+        if h['actor'] and now>=h['actionDeadline']:
+            uid=h['actor']; l=legal(h,uid)
+            act(h,uid,'CHECK' if 'CHECK' in l['actions'] else 'FOLD',None,now,True)
+            if h['players'][uid]['timeouts']>=2:
+                s=seat_for(r,uid)
+                if s: s['sitOut']=True
+            log(r,f'{users[uid].nickname} 行动超时，自动'+('过牌' if 'CHECK' in l['actions'] else '弃牌'))
+            on_settled(r,now); changed=True
+    elif r['phase']=='RESULT' and now>=r['deadline']:
+        h=r['hand']; r.update(phase='WAITING',deadline=None)
+        for no,s in list(r['seats'].items()):
+            uid=s['userId']; m=r['members'][uid]; u=users[uid]
+            if s['sitOut'] or m['leaveRequested'] or u.disabled or u.deleted or (not m['online'] and now-(m.get('disconnectedAt') or now)>=60):
+                del r['seats'][no]; continue
+            if uid in h['players']:
+                s['ready']=m['online'] and m['inRoom'] and u.balance>=r['config']['bigBlind']
+                s['readyDeadline']=None if s['ready'] else now+r['config']['readyTimeoutSeconds']
+            s['waiting']=False
+        changed=True
+    before=(r['phase'],r['deadline']); reevaluate(r,users,now)
+    if before!=(r['phase'],r['deadline']): changed=True
+    if r['phase']=='STARTING' and now>=r['deadline']:
+        seats=sorted(r['seats'].values(),key=lambda x:x['seatNo'])
+        previous=r['previousButton']
+        button=secrets.choice(seats)['seatNo'] if previous is None else min(seats,key=lambda s:(s['seatNo']-previous-1)%12)['seatNo']
+        h=start_hand([(s['userId'],s['seatNo'],users[s['userId']].balance) for s in seats],button,r['config'],now)
+        r.update(phase='PLAYING',deadline=None,hand=h,previousButton=button,sequence=r['sequence']+1)
+        log(r,f'第 {r["sequence"]} 手开始 · 庄家 {button} 号位')
+        on_settled(r,now); changed=True
+    return changed

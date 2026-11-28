@@ -1,0 +1,59 @@
+from types import SimpleNamespace
+from app.game import *
+from app.room import *
+
+def fixture(n=3):
+    r=new_room();users={str(i):SimpleNamespace(balance=500,nickname='玩家'+str(i),disabled=False,deleted=False) for i in range(1,n+1)}
+    for i in range(1,n+1):
+        uid=str(i);m=member(r,uid,0);m.update(online=True,lastSeen=0)
+        command(r,users,uid,'TAKE_SEAT',{'seatNo':i},0)
+    return r,users
+
+def test_two_start_three_once_and_cancel():
+    r,us=fixture(2)
+    for uid in us:command(r,us,uid,'READY',{},0)
+    tick(r,us,3);assert r['phase']=='PLAYING'
+    assert r['hand']['sbSeat'] is None and r['hand']['pot']==10
+    r,us=fixture()
+    for uid in us:command(r,us,uid,'READY',{},0)
+    assert r['phase']=='STARTING'
+    command(r,us,'1','CANCEL_READY',{},1);assert r['phase']=='WAITING'
+    command(r,us,'1','READY',{},1);tick(r,us,4);assert r['phase']=='PLAYING'
+    hid=r['hand']['id'];tick(r,us,4.5);assert r['hand']['id']==hid and r['sequence']==1
+
+def test_ready_timeout_seat_race_and_one_seat():
+    import pytest
+    r,us=fixture()
+    with pytest.raises(RuleError):command(r,us,'2','TAKE_SEAT',{'seatNo':1},1)
+    with pytest.raises(RuleError):command(r,us,'2','TAKE_SEAT',{'seatNo':4},1)
+    command(r,us,'1','READY',{},0);tick(r,us,11)
+    assert len(r['seats'])==1 and seat_for(r,'1')
+
+def test_midhand_waiter_and_spectate_identity():
+    r,us=fixture(4)
+    command(r,us,'4','SPECTATE',{},0)
+    for uid in ['1','2','3']:command(r,us,uid,'READY',{},0)
+    tick(r,us,3);command(r,us,'4','TAKE_SEAT',{'seatNo':4},4)
+    assert '4' not in r['hand']['players'] and seat_for(r,'4')['waiting']
+    assert all(None not in p['hole'] for p in filtered_hand(r['hand'],'4')['players'].values())
+    command(r,us,'1','SPECTATE',{},4)
+    assert seat_for(r,'1')['sitOut'] and filtered_hand(r['hand'],'1')['players']['2']['hole']==[None,None]
+
+def test_explicit_exit_fold_and_no_reenter_auto():
+    r,us=fixture()
+    for uid in us:command(r,us,uid,'READY',{},0)
+    tick(r,us,3);command(r,us,'1','LEAVE_ROOM',{},4)
+    assert not r['members']['1']['inRoom'] and r['hand']['players']['1']['folded']
+    assert r['members']['1']['leaveRequested']
+
+def test_timeout_and_offline_seat_retention():
+    r,us=fixture()
+    for uid in us:command(r,us,uid,'READY',{},0)
+    tick(r,us,3);uid=r['hand']['actor'];tick(r,us,r['hand']['actionDeadline'])
+    assert r['hand']['players'][uid]['folded'] and seat_for(r,uid)
+    assert not r['members'][uid]['online']
+
+def test_config_ranges():
+    import pytest
+    for change in [{'bigBlind':11},{'minBuyIn':199},{'maxSeats':1},{'actionTimeoutSeconds':9}]:
+        with pytest.raises(RuleError):validate_config({**DEFAULT_CONFIG,**change})

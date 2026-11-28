@@ -1,0 +1,22 @@
+.env
+.venv/
+node_modules/
+dist/
+__pycache__/
+.pytest_cache/
+backups/
+test-results/
+playwright-report/
+*.pyc
+
+# Local deployment data and reports
+.env.*
+!.env.example
+artifacts/
+交付报告.md
+*.dump
+*.sql
+*.sqlite*
+*.log
+*.pem
+*.key
