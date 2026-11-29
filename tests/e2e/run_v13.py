@@ -105,10 +105,15 @@ def main():
         q.call(admin,'/admin/room/resume','POST',{});q.wait_until(lambda:q.state(admin)['phase']=='PLAYING');q.call(admin,'/admin/room/pause','POST',{})
         players={q.state(page)['me']['id']:page for page in [admin,a,b]}
         while q.state(admin)['phase']=='PLAYING':
-            st=q.state(admin);actor=st['hand']['actor'];own=q.state(players[actor]);legal=own['hand']['legalActions'];cmd(players[actor],'ACT',{'action':'ALL_IN' if 'ALL_IN' in legal['actions'] else 'CALL' if 'CALL' in legal['actions'] else 'CHECK'})
+            st=q.state(admin)
+            if st['hand']['status']=='VOTING':
+                cmd(admin,'VOTE_RUNS',{'count':1})
+                q.wait_until(lambda:q.state(admin)['phase']=='RESULT',24)
+                break
+            actor=st['hand']['actor'];own=q.state(players[actor]);legal=own['hand']['legalActions'];cmd(players[actor],'ACT',{'action':'ALL_IN' if 'ALL_IN' in legal['actions'] else 'CALL' if 'CALL' in legal['actions'] else 'CHECK'})
         h=q.state(admin)['hand'];assert len(h['board'])==5 and all(b>a for a,b in zip(h['boardDealtAt'],h['boardDealtAt'][1:]))
         admin.wait_for_function('()=>window.cardAnimations.filter(x=>x.seat==="board").length===5')
-        board=sorted(admin.evaluate('window.cardAnimations.filter(x=>x.seat==="board")'),key=lambda x:x['dealAt']);assert all(b['delay']-a['delay']>.3 for a,b in zip(board,board[1:])),board
+        board=sorted(admin.evaluate('window.cardAnimations.filter(x=>x.seat==="board")'),key=lambda x:x['dealAt']);assert all(b['dealAt']-a['dealAt']>=2.99 for a,b in zip(board,board[1:])),board
         admin.wait_for_timeout(550);q.screenshot(admin,'all-in-result');viewport.capture(admin,'three-player',3)
         report.append('三人全下连发公共牌：5张按服务端时间顺序逐张动画，结算展示时限从发完开始，通过')
         (ART/'animation-timings.json').write_text(json.dumps(dict(hole=animations,flop=flop,allInBoard=board),ensure_ascii=False,indent=2))

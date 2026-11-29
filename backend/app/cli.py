@@ -36,7 +36,11 @@ def main():
                 snap=copy.deepcopy(original)
                 # Preserve the original secret snapshot for forensic recovery; never included in filtering.
                 snap.update(status='VOID',pot=0,actor=None,actionDeadline=None,transfers=[],deck=[],cursor=0,burn=[],board=[],pots=[],voidOriginal=original)
+                for key in ('secondBoard','secondBoardDealtAt','sharedCount','votes','voteDeadline','nextCardAt'):
+                    snap.pop(key,None)
                 for uid,p in snap['players'].items():
+                    p.pop('showdown',None)
+                    p.pop('topUp',None)
                     gross=-int(db.scalar(select(func.sum(Ledger.delta)).where(Ledger.hand_id==h.id,Ledger.account=='player:'+uid,Ledger.type.in_(['POST_BLIND','BET']))) or 0)
                     refunded=db.get(User,uid).balance
                     p.update(stack=refunded,initial=refunded,committed=0,street=0,gross=gross,refund=gross,payout=0,net=0,revealed=False,hole=p.get('hole',[None,None]))

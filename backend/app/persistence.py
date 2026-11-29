@@ -32,15 +32,20 @@ def assert_hand(db,h):
     if not h: return
     require(isinstance(h,dict) and {'id','status','deck','cursor','burn','board','players','pot'}<=set(h),'CORRUPT_SNAPSHOT','手牌快照字段缺失',503)
     require(isinstance(h['players'],dict) and all(isinstance(p,dict) and {'initial','stack','hole'}<=set(p) for p in h['players'].values()),'CORRUPT_SNAPSHOT','参与者快照字段缺失',503)
-    require(h['status'] in ('PREFLOP','FLOP','TURN','RIVER','SETTLED','VOID'),'CORRUPT_SNAPSHOT','手牌阶段异常',503)
+    require(h['status'] in ('PREFLOP','FLOP','TURN','RIVER','VOTING','RUNOUT','SETTLED','VOID'),'CORRUPT_SNAPSHOT','手牌阶段异常',503)
     if h['status']=='VOID':
         require(h['pot']==0 and account(db,'pot:'+h['id']).balance==0,'LEDGER_MISMATCH','作废手牌底池未清空',503)
         require(sum(p['initial'] for p in h['players'].values())==sum(p['stack'] for p in h['players'].values()),'CONSERVATION','作废退款不守恒',503)
         return
     require(len(h['deck'])==52 and len(set(h['deck']))==52 and 0<=h['cursor']<=52,'CORRUPT_DECK','牌序快照损坏',503)
     used=h['burn']+h['board']+[c for p in h['players'].values() for c in p['hole']]
+    if 'secondBoard' in h:
+        shared=h['sharedCount']
+        require(shared in (0,3,4) and h['secondBoard'][:shared]==h['board'][:shared],
+                'CORRUPT_DECK','公共牌前缀不一致',503)
+        used+=h['secondBoard'][shared:]
     require(len(used)==len(set(used)) and len(used)==h['cursor'] and set(used)==set(h['deck'][:h['cursor']]),'CORRUPT_DECK','发牌游标损坏',503)
-    require(sum(p['initial'] for p in h['players'].values())==sum(p['stack'] for p in h['players'].values())+h['pot'],'CONSERVATION','手牌筹码不守恒',503)
+    require(sum(p['initial']+p.get('topUp',0) for p in h['players'].values())==sum(p['stack'] for p in h['players'].values())+h['pot'],'CONSERVATION','手牌筹码不守恒',503)
     pot=account(db,'pot:'+h['id'])
     require(pot.balance==h['pot'],'LEDGER_MISMATCH','托管余额不匹配',503)
     if h['status'] not in ('SETTLED','VOID'):

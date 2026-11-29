@@ -20,7 +20,18 @@ def reevaluate(r,users,now):
 
 def on_settled(r,now):
     if r['phase']=='PLAYING' and r['hand']['status']=='SETTLED':
-        r.update(phase='RESULT',deadline=max(now,r['hand'].get('boardUntil',0),r['hand'].get('dealUntil',0))+r['config']['resultDisplaySeconds'])
+        h=r['hand']
+        start=max(now,h.get('boardUntil',0),h.get('dealUntil',0))
+        pages=sum(len(p.get('showdown',[])) for p in h['players'].values())
+        h['resultStartedAt']=start
+        r.update(phase='RESULT',deadline=start+max(r['config']['resultDisplaySeconds'],pages*2))
+        for seat in r['seats'].values():
+            uid=seat['userId']
+            if uid in h['players']:
+                member_state=r['members'][uid]
+                seat['ready']=bool(member_state['online'] and member_state['inRoom'] and
+                                   not seat['sitOut'] and h['players'][uid]['stack']>=r['config']['bigBlind'])
+                seat['readyDeadline']=None
         log(r,'本手结算完成，展示结果')
 
 def command(r,users,uid,c,payload,now):
@@ -45,7 +56,9 @@ def command(r,users,uid,c,payload,now):
             if c=='READY':
                 require(u.balance>=r['config']['bigBlind'],'INSUFFICIENT_CHIPS','筹码不足，请买入或观战',422)
                 s.update(ready=True,readyDeadline=None,sitOut=False)
-            else: s.update(ready=False,readyDeadline=now+r['config']['readyTimeoutSeconds'])
+            else:
+                deadline=max(now,r['deadline'] or now) if r['phase']=='RESULT' else now
+                s.update(ready=False,readyDeadline=deadline+r['config']['readyTimeoutSeconds'])
         elif c in ('LEAVE_SEAT','SPECTATE','LEAVE_ROOM'):
             cancel_start(r)
             if involved(r,uid):
@@ -56,6 +69,9 @@ def command(r,users,uid,c,payload,now):
         elif c=='SHOW_CARDS':
             reveal_player(r.get('hand'),uid)
             log(r,f'{u.nickname} 选择亮出手牌')
+        elif c=='VOTE_RUNS':
+            require(active(r),'NO_ACTIVE_HAND','牌局已结束')
+            vote_runs(r['hand'],uid,payload.get('count'),now)
         elif c=='ACT':
             require(involved(r,uid),'NO_ACTIVE_HAND','你未参与当前手牌')
             act(r['hand'],uid,payload.get('action'),payload.get('targetTotal'),now)
@@ -81,7 +97,9 @@ def tick(r,users,now):
             del r['seats'][no]; cancel_start(r); changed=True
     if active(r):
         h=r['hand']
-        if h['actor'] and now>=h['actionDeadline']:
+        if tick_runout(h,now):
+            on_settled(r,now); changed=True
+        elif h['actor'] and now>=h['actionDeadline']:
             uid=h['actor']; l=legal(h,uid)
             act(h,uid,'CHECK' if 'CHECK' in l['actions'] else 'FOLD',None,now,True)
             if h['players'][uid]['timeouts']>=2:
@@ -96,7 +114,7 @@ def tick(r,users,now):
             if s['sitOut'] or m['leaveRequested'] or u.disabled or u.deleted or (not m['online'] and now-(m.get('disconnectedAt') or now)>=60):
                 del r['seats'][no]; continue
             if uid in h['players']:
-                s['ready']=m['online'] and m['inRoom'] and u.balance>=r['config']['bigBlind']
+                s['ready']=s['ready'] and m['online'] and m['inRoom'] and u.balance>=r['config']['bigBlind']
                 s['readyDeadline']=None if s['ready'] else now+r['config']['readyTimeoutSeconds']
             s['waiting']=False
         changed=True

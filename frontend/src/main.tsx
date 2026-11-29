@@ -1,6 +1,7 @@
 import React,{useEffect,useState,useRef,useCallback} from 'react';
 import {createRoot} from 'react-dom/client';
 import {fmt,integer,shortcut,stages,fitTable,seatSlots,seatPosition,type User,type State} from './model';
+import {useTableFeedback} from './tableFeedback';
 import './style.css';
 
 let csrf='';
@@ -18,10 +19,10 @@ function Card({value,small=false,empty=false}:{value?:string|null;small?:boolean
   return <div className={'card '+(small?'small ':'')+('dh'.includes(value[1])?'red':'black')} aria-label={value}><b>{value[0]==='T'?'10':value[0]}</b><span>{symbols[value[1]]}</span></div>;
 }
 // CSS timing is captured once per card: room broadcasts never restart a deal.
-function DealtCard({value,at,now,fromX=0,fromY=-60,small=false,empty=false}:{value?:string|null;at?:number;now:number;fromX?:number;fromY?:number;small?:boolean;empty?:boolean}){
+function DealtCard({value,at,now,fromX=0,fromY=-60,small=false,empty=false,highlight=false}:{highlight?:boolean;value?:string|null;at?:number;now:number;fromX?:number;fromY?:number;small?:boolean;empty?:boolean}){
   const [timing]=useState(()=>({delay:(at??0)-now,animate:!!at&&at+.48>now}));
   if(empty)return <Card empty/>;
-  return <span className={'dealt-card '+(timing.animate?'dealing':'')} data-deal-at={at??0} style={{'--deal-x':fromX+'px','--deal-y':fromY+'px',animationDelay:timing.delay+'s'} as React.CSSProperties}><Card value={value} small={small}/></span>;
+  return <span className={'dealt-card '+(timing.animate?'dealing ':'')+(highlight?'best-card':'')} data-deal-at={at??0} style={{'--deal-x':fromX+'px','--deal-y':fromY+'px',animationDelay:timing.delay+'s'} as React.CSSProperties}><Card value={value} small={small}/></span>;
 }
 function Profit({value='0'}:{value?:string}){
   const n=BigInt(value);return <span className={'player-profit '+(n>0n?'above':n<0n?'below':'even')} title="累计牌局盈亏，补码减码不计入">{n>0n?'水上 +':n<0n?'水下 −':'平水 '}{fmt(n<0n?-n:n)}</span>;
@@ -42,7 +43,7 @@ function App(){
   async function changePassword(e:React.FormEvent){e.preventDefault();setBusy(true);setError('');try{const d=await api('/auth/change-password','POST',{oldPassword:old,newPassword:password});csrf=d.csrfToken;setUser(d.user);setChange(false);setPassword('');setOld('')}catch(e){setError((e as Error).message)}finally{setBusy(false)}}
   async function logout(){try{await api('/auth/logout','POST',{});}finally{csrf='';setUser(null)}}
   if(loading) return <div className="loading">正在连接同桌…</div>;
-  if(!user) return <main className="login"><div className="login-art"><div className="eyebrow">FRIENDS · HOLD’EM CLUB</div><h1>好牌，<br/>留给同桌的人。</h1><p>一张牌桌，几个老朋友。<br/>今晚的下一手，等你入座。</p><div className="art-cards"><Card value="As"/><Card value="Ah"/></div><span className="art-footer">PRIVATE TABLE / NO LIMIT / 12 SEATS</span></div><div className="login-panel"><div className="brand">♠ <span>同桌</span><small>私人德州扑克</small></div><form onSubmit={login}><h2>欢迎回到牌桌</h2><p className="muted">使用房主为你创建的账号登录</p><label>用户名<input autoComplete="username" value={name} onChange={e=>setName(e.target.value)} required maxLength={32}/></label><label>密码<input type="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} required maxLength={128}/></label>{error&&<p className="error" role="alert">{error}</p>}<button className="primary wide" disabled={busy}>{busy?'正在登录…':'登录并进入牌桌 →'}</button><p className="fine">仅供朋友间娱乐 · 使用虚拟筹码 · 无需支付</p></form><p className="privacy-note">本房间观战者可实时查看全部手牌</p></div></main>;
+  if(!user) return <main className="login"><div className="login-art"><div className="eyebrow">FRIENDS · HOLD’EM CLUB</div><h1>好牌，<br/>留给同桌的人。</h1><p>一张牌桌，几个老朋友。<br/>今晚的下一手，等你入座。</p><div className="art-cards"><Card value="As"/><Card value="Ah"/></div><span className="art-footer">PRIVATE TABLE / NO LIMIT / 12 SEATS</span></div><div className="login-panel"><div className="brand">♠ <span>同桌</span><small>私人德州扑克</small></div><form onSubmit={login}><h2>欢迎回到牌桌</h2><p className="muted">使用房主为你创建的账号登录</p><label>用户名<input autoComplete="username" value={name} onChange={e=>setName(e.target.value)} required maxLength={32}/></label><label>密码<input type="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} required maxLength={128}/></label>{error&&<p className="error" role="alert">{error}</p>}<button className="primary wide" disabled={busy}>{busy?'正在登录…':'登录并进入牌桌 →'}</button><p className="fine">仅供朋友间娱乐 · 使用虚拟筹码 · 无需支付</p></form><p className="privacy-note">观战仅显示已公开的手牌</p></div></main>;
   if(user.mustChangePassword||change) return <div className="password-page"><div className="brand">♠ 同桌</div><form className="modal" onSubmit={changePassword}><h2>{user.mustChangePassword?'设置你的新密码':'修改密码'}</h2><p className="muted">{user.mustChangePassword?'首次登录需先修改初始密码，之后即可进入牌桌。':'修改后其他登录会话会失效，牌桌将重新连接。'}</p><label>原密码<input type="password" autoComplete="current-password" required value={old} onChange={e=>setOld(e.target.value)} maxLength={128}/></label><label>新密码（8～128位）<input type="password" autoComplete="new-password" required minLength={8} maxLength={128} value={password} onChange={e=>setPassword(e.target.value)}/></label>{error&&<p className="error">{error}</p>}<button className="primary wide" disabled={busy}>保存新密码</button><button type="button" className="text-button" onClick={()=>user.mustChangePassword?logout():setChange(false)}>{user.mustChangePassword?'退出登录':'返回牌桌'}</button></form></div>;
   if(location.pathname==='/admin') return user.role==='admin'?<Admin user={user} logout={logout}/>:<div className="password-page"><h2>需要管理员权限</h2><a href="/">返回牌桌</a></div>;
   return <Table user={user} logout={logout} changePassword={()=>{setError('');setChange(true)}} expired={()=>setUser(null)}/>;
@@ -53,7 +54,7 @@ function Table({user,logout,changePassword,expired}:{user:User;logout:()=>void;c
   const apply=useCallback((d:State)=>{
     if(d.version<version.current)return;
     version.current=d.version; epoch.current=d.me.connectionEpoch; stateRef.current=d;setState(d);clockOffset.current=d.serverTime*1000-Date.now();
-    if(!buyShown.current && d.me.balance==='0' && d.me.inRoom){buyShown.current=true;setBuyAmount(d.config.minBuyIn);setBuy(true)}
+    if(!buyShown.current && d.me.balance==='0' && d.me.inRoom && !(d.phase==='PLAYING' && d.hand?.players[d.me.id] && !d.hand.players[d.me.id].folded)){buyShown.current=true;setBuyAmount(d.config.minBuyIn);setBuy(true)}
   },[]);
   useEffect(()=>{
     let stopped=false,timer:ReturnType<typeof setTimeout>;
@@ -80,12 +81,36 @@ function Table({user,logout,changePassword,expired}:{user:User;logout:()=>void;c
     const requestId=globalThis.crypto?.randomUUID?.() ?? 'r-'+Date.now().toString(36)+'-'+Array.from(crypto.getRandomValues(new Uint32Array(3)),n=>n.toString(36)).join('');
     return sendRaw({requestId,command,expectedVersion:s.version,connectionEpoch:epoch.current,handId:s.hand?.id,expectedBalanceVersion:['BUY_IN','REDUCE_CHIPS'].includes(command)?s.me.balanceVersion:undefined,payload:command==='ACT'?{...payload,turnToken:s.hand?.turnToken}:payload});
   }
+  const [seatDetail,setSeatDetail]=useState<string|null>(null);
+  const [receipt,setReceipt]=useState('');
+  useEffect(()=>{
+    if(!receipt)return;
+    const timeout=window.setTimeout(()=>setReceipt(''),4500);
+    return ()=>window.clearTimeout(timeout);
+  },[receipt]);
   const now=(Math.max(tick,Date.now())+clockOffset.current)/1000;
+  const live=state?.me.inRoom && state.phase==='PLAYING' && !state.maintenance && now>=state.recoveryUntil;
+  const turn=live && state.hand?.actor===user.id && now>=state.hand.actionStartsAt && now<state.hand.actionDeadline
+    ? state.hand.turnToken : null;
+  const feedback=useTableFeedback(state?.hand,!!(connected && state?.me.inRoom),turn,now);
   if(!state) return <div className="loading"><span className="brand">♠ 同桌</span><p>{error||'正在同步牌桌…'}</p><button onClick={logout}>退出登录</button></div>;
   const s=state,h=s.hand,mySeat=s.seats.find((x:any)=>x.userId===user.id),myPlayer=h?.players[user.id],participating=s.phase==='PLAYING'&&!!myPlayer;
   const legal=h?.legalActions??{actions:[],toCall:'0',minRaiseTo:'0',maxRaiseTo:'0',raiseAllowed:false};
   const dealing=now<Math.max(h?.dealUntil??0,h?.boardUntil??0);
-  const myTurn=h?.actor===user.id && s.phase==='PLAYING'&&!dealing;
+  const myTurn=!!turn && connected;
+  const buyBlocked=participating && !myPlayer.folded;
+  const voting=h?.status==='VOTING', running=h?.status==='RUNOUT';
+  const result=s.phase==='RESULT' && h?.status==='SETTLED';
+  const boards:(string[])[]=[h?.board??[]];
+  if(h?.secondBoard)boards.push(h.secondBoard);
+  const names=(uid:string)=>s.seats.find((seat:any)=>seat.userId===uid)?.nickname??(h?.players[uid]?.seat+'号位');
+  const rotation= result ? (h.dealOrder??[]).filter((id:string)=>h.players[id]?.showdown?.length) : [];
+  const page=Math.max(0,Math.min(rotation.length*boards.length-1,Math.floor((now-(h?.resultStartedAt??now))/2)));
+  const focusId=rotation.length?rotation[page%rotation.length]:null;
+  const focusBoard=rotation.length?Math.floor(page/rotation.length):0;
+  const best=focusId?h.players[focusId].showdown[focusBoard]:null;
+  const netLabel=(n:string)=>BigInt(n)>0n?'净赢 +'+fmt(n):BigInt(n)<0n?'净输 −'+fmt(-BigInt(n)):'持平 0';
+  const selected=s.seats.find((seat:any)=>seat.userId===seatDetail);
   const remaining=(deadline:number|null)=>deadline?Math.max(0,Math.ceil(deadline-now)):0;
   const blocked=busy||!connected||now<s.recoveryUntil||!!s.maintenance;
   const targetValid=integer(target)&&BigInt(target)>BigInt(h?.currentBet??'0')&&BigInt(target)<=BigInt(legal.maxRaiseTo)&&(BigInt(target)>=BigInt(legal.minRaiseTo)||target===legal.maxRaiseTo)&&legal.raiseAllowed;
@@ -99,29 +124,58 @@ function Table({user,logout,changePassword,expired}:{user:User;logout:()=>void;c
   const denseSeats=maxSeats>=9&&tableSize.width<=600;
   const readyBlockers=occupied.filter(x=>!x.ready);
   const readyText=s.paused?'房主已暂停下一手':s.phase==='STARTING'?`${remaining(s.deadline)} 秒后发牌`:occupied.length<2?'至少 2 人入座并准备后开始':readyBlockers.length?`等待 ${readyBlockers.map(x=>x.seatNo+'号位'+(x.readyDeadline?' '+remaining(x.readyDeadline)+'秒':'')).join('、')} 准备`:'所有玩家已准备';
-  async function buyIn(e:React.FormEvent){e.preventDefault();if(await cmd('BUY_IN',{amount:buyAmount})){setBuy(false)}}
+  async function buyIn(e:React.FormEvent){e.preventDefault();if(await cmd('BUY_IN',{amount:buyAmount})){setBuy(false);setReceipt('已补 '+fmt(buyAmount)+(participating?' · 下一手可用':''))}}
   async function reduceChips(e:React.FormEvent){e.preventDefault();if(await cmd('REDUCE_CHIPS',{amount:reduceAmount}))setReduce(false)}
   async function showHistory(){setHistory(await api('/room/hands'))}
-  return <div className="app" data-room-version={s.version} data-self-balance={s.me.balance}><header className="topbar"><a href="/" className="brand">♠ <span>同桌</span><small>私人牌桌</small></a><span className="room-label"><i/>好友房 · 无上限德州扑克</span><div className="top-right"><span className={'connection '+(connected?'':'offline')}><i/>{connected?'实时连接':'正在重连'}</span><button onClick={()=>{setBuyAmount(s.config.minBuyIn);setBuy(true)}} disabled={participating}>＋ 补码</button><button className="reduce-trigger" disabled={participating||BigInt(s.me.balance)===0n} onClick={()=>{setError('');setReduceAmount('');setReduce(true)}}>− 减码</button>{user.role==='admin'&&<a className="button admin-link" target="_blank" href="/admin">管理台 ↗</a>}<button className="user-button" onClick={()=>setMenu(!menu)}>{user.nickname}<span className="avatar">{user.nickname[0]}</span></button>{menu&&<div className="dropdown"><button onClick={changePassword}>修改密码</button><button onClick={async()=>setLedger(await api('/me/ledger'))}>我的筹码流水</button><button onClick={logout}>退出登录</button></div>}</div></header>
-    <div className="notice">◉ 本房间观战者可实时查看全部手牌 <span>虚拟娱乐筹码，无需支付</span></div>
+  return <div className="app" data-room-version={s.version} data-self-balance={s.me.balance}><header className="topbar"><a href="/" className="brand">♠ <span>同桌</span><small>私人牌桌</small></a><span className="room-label"><i/>好友房 · 无上限德州扑克</span><div className="top-right"><span className={'connection '+(connected?'':'offline')}><i/>{connected?'实时连接':'正在重连'}</span><button onClick={()=>{setBuyAmount(s.config.minBuyIn);setBuy(true)}} disabled={buyBlocked}>＋ 补码</button><button className="reduce-trigger" disabled={participating||BigInt(s.me.balance)===0n} onClick={()=>{setError('');setReduceAmount('');setReduce(true)}}>− 减码</button>{user.role==='admin'&&<a className="button admin-link" target="_blank" href="/admin">管理台 ↗</a>}<button className="user-button" onClick={()=>setMenu(!menu)}>{user.nickname}<span className="avatar">{user.nickname[0]}</span></button>{menu&&<div className="dropdown">
+      <button onClick={feedback.toggleSound}>牌桌音效 · {feedback.sound?'开':'关'}</button>
+      <button onClick={feedback.toggleNotify}>系统回合通知 · {feedback.notify?'开':'关'}</button>
+      {feedback.message&&<small role="status">{feedback.message}</small>}<button onClick={changePassword}>修改密码</button><button onClick={async()=>setLedger(await api('/me/ledger'))}>我的筹码流水</button><button onClick={logout}>退出登录</button></div>}</div></header>
+    <div className={'notice '+(myTurn?'turn-notice':'')} role="status">
+      {myTurn?'轮到你行动 · '+(BigInt(legal.toCall)>0n?'需跟注 '+fmt(legal.toCall):'可以过牌'):'观战仅显示已公开的手牌'}
+      <span>{myTurn?'请在倒计时结束前选择操作':'虚拟娱乐筹码，无需支付'}</span></div>
     {(!connected||s.recoveryUntil>now||s.maintenance)&&<div className="status-banner">{s.maintenance?'维护中：'+s.maintenance:s.recoveryUntil>now?`服务恢复中，等待玩家重连 · ${remaining(s.recoveryUntil)} 秒`:'连接中断，正在自动重连。所有游戏操作暂不可用。'}</div>}
+    {receipt&&!error&&<div className="toast receipt" role="status">{receipt} <button className="x-inline" onClick={()=>setReceipt('')}>×</button></div>}
     {error&&<div className="error toast" role="alert">{error} {retry&&<button disabled={blocked} onClick={()=>sendRaw(retry)}>使用原请求重试</button>}<button className="x-inline" onClick={()=>setError('')}>×</button></div>}
     {!s.me.inRoom?<div className="reenter"><div className="brand">♠</div><h1>已退出房间</h1><p>筹码已保留。下一次相聚，随时入座。</p><button className="primary" disabled={blocked} onClick={()=>cmd('ENTER_ROOM')}>重新进入房间</button><button onClick={logout}>退出登录</button></div>:<>
     <main className="game-content"><div className="room-heading"><div><span className="eyebrow">THE FRIENDS TABLE</span><h1>今晚，同桌。</h1></div><div className="room-meta"><span>{s.onlineCount} 人在线</span><span>{s.spectatorCount} 人观战</span><button className="text-button" onClick={showHistory}>手牌记录 ↗</button></div></div>
-    <div className="table-viewport"><div className={'fit-stage seats-'+activeSeats.length+(denseSeats?' dense-seats':'')} style={{'--board-card-width':layout.cardWidth+'px','--center-scale':layout.centerScale,'--center-width':layout.centerWidth+'px','--center-height':layout.centerHeight+'px'} as React.CSSProperties}><div className="felt"><div className="felt-inner"/><span className="felt-wordmark">同 桌 <small>FRIENDS HOLD’EM</small></span></div>
-      <div className="table-center"><div className="hand-meta">{h?`第 ${s.sequence} 手`:'等待第一手'}<span>{(h&&s.phase!=='WAITING'?Object.keys(h.players).length:occupied.length)===2?'两人局 · 仅大盲 '+fmt(s.config.bigBlind):'盲注 '+fmt(s.config.smallBlind)+' / '+fmt(s.config.bigBlind)}</span><b>{stages[s.phase==='PLAYING'?h?.status:s.phase]}</b></div><div className="pot-label">{s.phase==='RESULT'?'本手已分配':'底池总额'}</div><div className="pot-total"><span className="chip-icon"/> {fmt(s.phase==='RESULT'?h?.pots.reduce((a:bigint,p:any)=>a+BigInt(p.amount),0n):h?.pot)}</div><div className="board">{Array.from({length:5},(_,i)=><DealtCard key={(h?.id??'empty')+'-board-'+i+'-'+!!h?.board[i]} value={h?.board[i]} empty={!h?.board[i]} at={h?.boardDealtAt?.[i]} now={now} fromX={-i*35} fromY={-80}/>)}</div>{h?.pots.length>0&&<div className="pot-list">{h.pots.map((p:any,i:number)=><span key={i}>{i?'边池 '+i:'主池'} {fmt(p.amount)}{s.phase==='RESULT'&&' → '+p.winners.map((u:string)=>s.seats.find((a:any)=>a.userId===u)?.nickname??'玩家').join('、')}</span>)}</div>}
-      {s.phase==='WAITING'||s.phase==='STARTING'?<p className="table-status">{readyText}</p>:s.phase==='RESULT'?<p className="table-status">{remaining(s.deadline)} 秒后准备下一手</p>:<p className="table-status">{dealing?'正在逐张发牌…':myTurn?'轮到你行动':h?.actor?`等待 ${s.seats.find((x:any)=>x.userId===h.actor)?.nickname??'玩家'} 行动`:'正在发牌'}</p>}
+    <div className="table-viewport"><div className={'fit-stage seats-'+activeSeats.length+(denseSeats?' dense-seats':'')} style={{'--board-card-width':layout.cardWidth+'px','--center-scale':layout.centerScale,'--center-width':layout.centerWidth+'px','--fitted-center-width':Math.floor(layout.centerWidth*layout.centerScale)+'px','--center-height':layout.centerHeight+'px'} as React.CSSProperties}><div className="felt"><div className="felt-inner"/><span className="felt-wordmark">同 桌 <small>FRIENDS HOLD’EM</small></span></div>
+      <div className="table-center"><div className="hand-meta">{h?`第 ${s.sequence} 手`:'等待第一手'}<span>{(h&&s.phase!=='WAITING'?Object.keys(h.players).length:occupied.length)===2?'两人局 · 仅大盲 '+fmt(s.config.bigBlind):'盲注 '+fmt(s.config.smallBlind)+' / '+fmt(s.config.bigBlind)}</span><b>{stages[s.phase==='PLAYING'?h?.status:s.phase]}</b></div><div className="pot-label">{s.phase==='RESULT'?'本手已分配':'底池总额'}</div><div className="pot-total"><span className="chip-icon"/> {fmt(s.phase==='RESULT'?h?.pots.reduce((a:bigint,p:any)=>a+BigInt(p.amount),0n):h?.pot)}</div>{now>=(h?.cutStartedAt??Infinity)&&now<h.dealStartedAt && <div className="dealer-cut" role="status"><i/><i/>荷官切牌</div>}
+        <div className={'board-group '+(boards.length===2?'two-boards':'')}>
+          {boards.map((board,bi)=><div className="board-row" key={bi}>
+            {boards.length===2&&<b>第{bi===0?'一':'二'}套</b>}
+            <div className="board">{Array.from({length:5},(_,i)=><DealtCard
+              key={h?.id+'-'+bi+'-'+i+'-'+!!board[i]} value={board[i]} empty={!board[i]}
+              highlight={bi===focusBoard && best?.cards.includes(board[i])}
+              at={(bi===0?h?.boardDealtAt:h?.secondBoardDealtAt)?.[i]} now={now} fromX={-i*35}/>)}</div>
+          </div>)}
+        </div>
+        {boards.length===2&&h.sharedCount>0&&<small>两套共用前 {h.sharedCount} 张</small>}
+        <p className="table-status">{s.phase==='WAITING'||s.phase==='STARTING'?readyText:
+          result?(best?names(focusId)+' · '+best.name:'本手已结算'):
+          voting?'全下投票 · '+h.vote.cast+'/'+h.vote.eligible:
+          running?'下一张 · '+remaining(h.nextCardAt)+' 秒':
+          dealing?'正在发牌':myTurn?'轮到你行动':h?.actor?'等待 '+names(h.actor)+' 行动':'等待下一手'}</p>
       </div>
       {activeSeats.map((a:any)=>{
         const seat=occupied.find(x=>x.seatNo===a.seatNo),p=h?.players[a.userId],isSelf=a.userId===user.id,isActor=h?.actor===a.userId&&s.phase==='PLAYING';
-        const status=s.phase==='RESULT'&&p?`${BigInt(p.net)>0n?'+':''}${fmt(p.net)} ${p.rankName}`:!seat?.online?'离线':s.phase==='PLAYING'&&p?(p.folded?'已弃牌':p.stack==='0'?'全下':isActor?'行动 '+remaining(h.actionDeadline)+'秒':p.lastAction||'等待行动'):seat?.ready?'✓ 已准备':`待准备 ${remaining(seat?.readyDeadline)}秒`;
-        const scale=layout.innerScale;
-        return <div className={'fit-seat '+(!a.userId?'vacant ':'')+(isSelf?'is-self ':'')+(isActor?'is-acting ':'')+(p?.folded?'is-folded':'')} data-seat={a.seatNo} data-user-id={a.userId} key={a.seatNo} style={{...position(a.seatNo),width:layout.seatWidth,height:layout.seatHeight}}>
-          <div className="fit-seat-inner" style={{width:layout.seatWidth/scale,height:layout.seatHeight/scale,transform:`scale(${scale})`,'--seat-card-w':Math.max(denseSeats?10:18,Math.min(isSelf?47:40,layout.seatWidth/scale*.27,(layout.seatHeight/scale*(denseSeats?.32:.46)-(denseSeats?2:4))/1.37))+'px'} as React.CSSProperties}>
+        const status=result&&p?netLabel(p.net):!seat?.online?'离线':s.phase==='PLAYING'&&p?(p.folded?'已弃牌':p.stack==='0'?'全下':isActor?'行动 '+remaining(h.actionDeadline)+'秒':p.lastAction+(denseSeats && BigInt(p.street)>0n?' '+fmt(p.street):'')||'等待行动'):seat?.ready?'✓ 已准备':`待准备 ${remaining(seat?.readyDeadline)}秒`;
+        const scale=denseSeats?1:layout.innerScale;
+        const point=position(a.seatNo);
+        let width=layout.seatWidth;
+        if(denseSeats){
+          const gaps=layout.points.filter(other=>Math.abs(other.y-point.top)<layout.seatHeight+3 && Math.abs(other.x-point.left)>1)
+            .map(other=>Math.abs(other.x-point.left)-4);
+          width=Math.max(width,Math.min(94,2*Math.min(point.left,tableSize.width-point.left)-4,...gaps));
+        }
+        const cardWidth=denseSeats?Math.max(11,Math.min(30,(width-10)/2,(layout.seatHeight-36)/1.37)):
+          Math.max(18,Math.min(isSelf?47:40,layout.seatWidth/scale*.27,(layout.seatHeight/scale*.46-4)/1.37));
+        return <div className={'fit-seat '+(!a.userId?'vacant ':'')+(isSelf?'is-self ':'')+(isActor?'is-acting ':'')+(p?.folded?'is-folded ':'')+(focusId===a.userId?'showdown-focus ':'')+(result&&p&&BigInt(p.payout)>0n?'won-pot':'')} data-seat={a.seatNo} data-user-id={a.userId} key={a.seatNo} style={{...point,width,height:layout.seatHeight}}>
+          <div className="fit-seat-inner" style={{width:width/scale,height:layout.seatHeight/scale,transform:`scale(${scale})`,'--seat-card-w':cardWidth+'px'} as React.CSSProperties}>
           {!a.userId?<button disabled={blocked} onClick={()=>cmd('TAKE_SEAT',{seatNo:a.seatNo})}>＋<span>{a.seatNo}号空座</span></button>:<>
-            <div className="fit-seat-title"><span>{a.seatNo}</span><span className="fit-avatar">{(seat?.nickname??'玩家')[0]}</span><strong title={seat?.nickname}>{seat?.nickname??'已离场'}{isSelf?' · 你':''}</strong><div className="fit-badges">{h?.button===a.seatNo&&<b>D</b>}{h?.sbSeat===a.seatNo&&<b>SB</b>}{h?.bbSeat===a.seatNo&&<b>BB</b>}</div></div>
+            <button className="fit-seat-title seat-detail-button" aria-label={'查看'+(seat?.nickname??a.seatNo+'号位')+'详情'} onClick={()=>setSeatDetail(a.userId)}><span>{a.seatNo}</span><span className="fit-avatar">{(seat?.nickname??'玩家')[0]}</span><strong title={seat?.nickname}>{seat?.nickname??'已离场'}{isSelf?' · 你':''}</strong><div className="fit-badges">{h?.button===a.seatNo&&<b>D</b>}{h?.sbSeat===a.seatNo&&<b>SB</b>}{h?.bbSeat===a.seatNo&&<b>BB</b>}</div></button>
             <div className="fit-finance"><div className="fit-bank" title={'剩余筹码 '+fmt(seat?.balance??p?.stack)}><span className="chip-icon seat-chip" aria-hidden="true"/><span className="bank-amount">{fmt(seat?.balance??p?.stack)}</span></div><Profit value={seat?.profit??(isSelf?s.me.profit:'0')}/></div>
-            <div className="fit-seat-game"><div className="fit-hole">{p?p.hole.map((c:string|null,j:number)=><DealtCard value={c} small key={h.id+'-'+a.userId+'-'+j} at={h.dealStartedAt===undefined?undefined:h.dealStartedAt+((h.dealOrder?.indexOf(a.userId)??0)+j*Object.keys(h.players).length)*(h.dealInterval??.16)} now={now} fromX={(tableSize.width/2-position(a.seatNo).left)/scale} fromY={(tableSize.height/2-position(a.seatNo).top)/scale}/>):<span className="muted">等待发牌</span>}</div><div className="round-bet" title={'本轮下注 '+fmt(p?.street)}><span>本轮</span><b style={{fontSize:Math.min(denseSeats?(layout.seatHeight/scale-6)*.18:25,Math.max(6,(denseSeats?layout.seatWidth/scale-22:layout.seatWidth/scale*.30)/(fmt(p?.street).length*.65)))}}>{fmt(p?.street)}</b></div></div>
+            <div className="fit-seat-game"><div className="fit-hole">{p?p.hole.map((c:string|null,j:number)=><DealtCard value={c} small highlight={focusId===a.userId && best?.cards.includes(c)} key={h.id+'-'+a.userId+'-'+j} at={h.dealStartedAt===undefined?undefined:h.dealStartedAt+((h.dealOrder?.indexOf(a.userId)??0)+j*Object.keys(h.players).length)*(h.dealInterval??.16)} now={now} fromX={(tableSize.width/2-position(a.seatNo).left)/scale} fromY={(tableSize.height/2-position(a.seatNo).top)/scale}/>):<span className="muted">等待发牌</span>}</div><div className="round-bet" title={'本轮下注 '+fmt(p?.street)}><span>本轮</span><b style={{fontSize:Math.min(denseSeats?(layout.seatHeight/scale-6)*.18:25,Math.max(6,(denseSeats?layout.seatWidth/scale-22:layout.seatWidth/scale*.30)/(fmt(p?.street).length*.65)))}}>{fmt(p?.street)}</b></div></div>
             <div className="fit-status" title={status}>{status}</div>
             {isActor&&!isSelf&&<TurnClock deadline={h.actionDeadline} duration={h.actionTimeoutSeconds??s.config.actionTimeoutSeconds} now={now} compact/>}
           </>}
@@ -135,22 +189,42 @@ function Table({user,logout,changePassword,expired}:{user:User;logout:()=>void;c
     <footer className={'action-dock stable-dock '+(myTurn?'your-turn':'')} data-my-turn={myTurn?'true':'false'}>
       <div className="action-area">
         <div className="action-top">
-          <span className="turn-label" role="status"><span className="turn-dot"/>{myTurn?'轮到你操作':dealing?'正在逐张发牌':s.phase==='RESULT'?'本手已结束':participating?(myPlayer.folded?'已弃牌 · 等待结算':'等待其他玩家行动'):mySeat?'等待准备开局':'观战中 · 点击空座加入'}</span>
+          <span className="turn-label" role="status"><span className="turn-dot"/>{myTurn?'轮到你操作':voting?'选择发牌次数':running?'全下发牌中':dealing?'正在逐张发牌':s.phase==='RESULT'?'本手已结束':participating?(myPlayer.folded?'已弃牌 · 等待结算':'等待其他玩家行动'):mySeat?'等待准备开局':'观战中 · 点击空座加入'}</span>
           <span className="action-context" title={myTurn?`需跟注 ${fmt(legal.toCall)} · 最小加至 ${fmt(legal.minRaiseTo)}`:readyText}>{myTurn?`需跟注 ${fmt(legal.toCall)} · 最小加至 ${fmt(legal.minRaiseTo)}`:readyText}</span>
-          <div className="phase-control">{h?.canShowCards&&!dealing?<button className="primary" disabled={blocked} onClick={()=>cmd('SHOW_CARDS')}>亮出手牌</button>:mySeat&&!participating&&s.phase!=='RESULT'?<button className={mySeat.ready?'':'primary'} disabled={blocked||BigInt(s.me.balance)<BigInt(s.config.bigBlind)} onClick={()=>cmd(mySeat.ready?'CANCEL_READY':'READY')}>{mySeat.ready?'取消准备':mySeat.waiting?'准备下一局':`准备 ${remaining(mySeat.readyDeadline)}s`}</button>:<button disabled>{participating?'对局中':'等待入座'}</button>}</div>
+          {h?.canShowCards&&!dealing&&<div className="personal-reveal"><span>{myPlayer.hole.map((c:string)=>c[0].replace('T','10')+symbols[c[1]]).join(' ')}</span><button disabled={blocked} onClick={()=>cmd('SHOW_CARDS')}>亮出手牌</button></div>}
+          <div className="phase-control">{mySeat&&!participating?<button className={mySeat.ready?'':'primary'} disabled={blocked||BigInt(s.me.balance)<BigInt(s.config.bigBlind)} onClick={()=>cmd(mySeat.ready?'CANCEL_READY':'READY')}>{mySeat.ready?'取消准备':s.phase==='RESULT'||mySeat.waiting?'准备下一局':`准备 ${remaining(mySeat.readyDeadline)}s`}</button>:<button disabled>{participating?'对局中':'等待入座'}</button>}</div>
         </div>
-        <div className={'clock-slot '+(!myTurn?'clock-waiting':'')}>{h?.actor&&s.phase==='PLAYING'?<TurnClock deadline={h.actionDeadline} duration={h.actionTimeoutSeconds??s.config.actionTimeoutSeconds} now={now}/>:<div className="turn-clock idle-clock"><span className="clock-text">{s.phase==='RESULT'?'结算展示中':'等待牌局开始'}</span></div>}</div>
-        <div className="shortcuts"><button disabled={blocked||!myTurn||!legal.raiseAllowed||BigInt(legal.minRaiseTo)>BigInt(legal.maxRaiseTo)} onClick={()=>setTarget(legal.minRaiseTo)}>{myTurn&&h?.currentBet==='0'?'最小下注':'最小加注'}</button>{[2,3,5,10].map(n=>{const v=shortcut(n,h?.currentBet??'0',h?.bb??s.config.bigBlind,legal.minRaiseTo,legal.maxRaiseTo,legal.raiseAllowed);return <button key={n} title={`填入加注至 ${n}×当前注额，${v.target}`} disabled={blocked||!myTurn||v.disabled} onClick={()=>setTarget(v.target)}>{n}×</button>})}<button disabled={blocked||!myTurn||!legal.actions.includes('ALL_IN')} onClick={()=>setTarget(legal.maxRaiseTo)}>All-in</button></div>
-        <div className="actions"><button className="danger" disabled={blocked||!myTurn} onClick={()=>cmd('ACT',{action:'FOLD'})}>弃牌</button>{!myTurn||legal.actions.includes('CHECK')?<button disabled={blocked||!myTurn} onClick={()=>cmd('ACT',{action:'CHECK'})}>过牌</button>:<button disabled={blocked||!myTurn} onClick={()=>cmd('ACT',{action:'CALL'})}>跟注 {fmt(BigInt(legal.toCall)<BigInt(s.me.balance)?legal.toCall:s.me.balance)}</button>}<label className="amount-input"><span>本轮下注总额</span><input inputMode="numeric" maxLength={19} aria-label="本轮下注总额" placeholder={myTurn?legal.minRaiseTo:'等待轮到你'} value={target} onChange={e=>setTarget(e.target.value)} disabled={blocked||!myTurn}/></label><button className="primary" disabled={blocked||!myTurn||(!targetValid&&!(target===legal.maxRaiseTo&&legal.actions.includes('ALL_IN')))} onClick={()=>{cmd('ACT',{action:target===legal.maxRaiseTo?'ALL_IN':h.currentBet==='0'?'BET_TO':'RAISE_TO',targetTotal:target});setTarget('')}}>{myTurn&&target===legal.maxRaiseTo?'确认全下':myTurn&&h?.currentBet==='0'?'确认下注':'确认加注'}</button></div>
-        <small className="action-hint muted">{myTurn&&integer(target)&&BigInt(target)>BigInt(myPlayer?.street??'0')?`${target===legal.maxRaiseTo?'全下确认 · ':''}本轮至 ${fmt(target)}，本次再投入 ${fmt(BigInt(target)-BigInt(myPlayer?.street??'0'))}`:!participating&&mySeat&&BigInt(s.me.balance)<BigInt(s.config.bigBlind)?'筹码不足，请补码或观战':myTurn?'选择操作后确认下注金额':'轮到你时即可操作，当前下注按钮暂不可用'}</small>
+        <div className={'clock-slot '+(!myTurn?'clock-waiting':'')}>{h?.actor&&s.phase==='PLAYING'?<TurnClock deadline={h.actionDeadline} duration={h.actionTimeoutSeconds??s.config.actionTimeoutSeconds} now={now}/>:<div className="turn-clock idle-clock"><span className="clock-text">{s.phase==='RESULT'?'结算展示中':voting?'等待投票':running?'下一张 · '+remaining(h.nextCardAt)+' 秒':'等待牌局开始'}</span></div>}</div>
+        {result?<section className="result-summary" aria-label="本手结算">
+          {best&&<div className="result-best"><strong>{boards.length>1?'第'+(focusBoard+1)+'套 · ':''}{names(focusId)} · {best.name}</strong>
+            <div className="best-five" aria-label="最佳五张">{best.cards.map((c:string)=><Card value={c} small key={c}/>)}</div>
+            <b>{netLabel(h.players[focusId].net)}</b></div>}
+          <div className="pot-list" aria-label="各池分配">{h.pots.flatMap((pot:any,i:number)=>
+          (pot.runs??[pot]).map((run:any,bi:number)=><span key={i+'-'+bi}>
+            {i?'边池 '+i:'主池'}{boards.length>1?' · 第'+(bi+1)+'套':''} · {run.winners.map((uid:string)=>names(uid)+' 获 '+fmt(run.awards[uid])).join('、')}
+          </span>))}</div>
+        </section>:<>
+        {voting?<div className="vote-progress">全下投票 · {h.vote.cast}/{h.vote.eligible} 人已投 · 剩余 {remaining(h.vote.deadline)} 秒</div>:<div className="shortcuts"><button disabled={blocked||!myTurn||!legal.raiseAllowed||BigInt(legal.minRaiseTo)>BigInt(legal.maxRaiseTo)} onClick={()=>setTarget(legal.minRaiseTo)}>{myTurn&&h?.currentBet==='0'?'最小下注':'最小加注'}</button>{[2,3,5,10].map(n=>{const v=shortcut(n,h?.currentBet??'0',h?.bb??s.config.bigBlind,legal.minRaiseTo,legal.maxRaiseTo,legal.raiseAllowed);return <button key={n} title={`填入加注至 ${n}×当前注额，${v.target}`} disabled={blocked||!myTurn||v.disabled} onClick={()=>setTarget(v.target)}>{n}×</button>})}<button disabled={blocked||!myTurn||!legal.actions.includes('ALL_IN')} onClick={()=>setTarget(legal.maxRaiseTo)}>All-in</button></div>}
+        {voting?<div className="vote-actions">
+          {myPlayer&&!myPlayer.folded&&!h.vote.mine?<><button disabled={blocked} onClick={()=>cmd('VOTE_RUNS',{count:1})}>发一次</button>
+          <button className="primary" disabled={blocked} onClick={()=>cmd('VOTE_RUNS',{count:2})}>同意发两次</button></>
+          :<strong>{h.vote.mine?'你已投票':'等待争池玩家投票'}</strong>}
+        </div>:<div className="actions"><button className="danger" disabled={blocked||!myTurn} onClick={()=>cmd('ACT',{action:'FOLD'})}>弃牌</button>{!myTurn||legal.actions.includes('CHECK')?<button disabled={blocked||!myTurn} onClick={()=>cmd('ACT',{action:'CHECK'})}>过牌</button>:<button disabled={blocked||!myTurn} onClick={()=>cmd('ACT',{action:'CALL'})}>跟注 {fmt(BigInt(legal.toCall)<BigInt(s.me.balance)?legal.toCall:s.me.balance)}</button>}<label className="amount-input"><span>本轮下注总额</span><input inputMode="numeric" maxLength={19} aria-label="本轮下注总额" placeholder={myTurn?legal.minRaiseTo:'等待轮到你'} value={target} onChange={e=>setTarget(e.target.value)} disabled={blocked||!myTurn}/></label><button className="primary" disabled={blocked||!myTurn||(!targetValid&&!(target===legal.maxRaiseTo&&legal.actions.includes('ALL_IN')))} onClick={()=>{cmd('ACT',{action:target===legal.maxRaiseTo?'ALL_IN':h.currentBet==='0'?'BET_TO':'RAISE_TO',targetTotal:target});setTarget('')}}>{myTurn&&target===legal.maxRaiseTo?'确认全下':myTurn&&h?.currentBet==='0'?'确认下注':'确认加注'}</button></div>}
+        <small className="action-hint muted">{voting?'全员同意才发两次；反对或超时均发一次。':myTurn&&integer(target)&&BigInt(target)>BigInt(myPlayer?.street??'0')?`${target===legal.maxRaiseTo?'全下确认 · ':''}本轮至 ${fmt(target)}，本次再投入 ${fmt(BigInt(target)-BigInt(myPlayer?.street??'0'))}`:!participating&&mySeat&&BigInt(s.me.balance)<BigInt(s.config.bigBlind)?'筹码不足，请补码或观战':myTurn?'选择操作后确认下注金额':'轮到你时即可操作，当前下注按钮暂不可用'}</small></>}
       </div>
       <div className="room-actions"><button disabled={blocked} onClick={()=>cmd('SPECTATE')}>{mySeat?.sitOut?'本局结束后观战':'观战'}</button><button disabled={blocked} onClick={()=>{if(!participating||window.confirm('退出将立即弃牌；全下者保留底池资格。确定退出房间？'))cmd('LEAVE_ROOM')}}>退出房间 ↗</button></div>
     </footer>
     </>}
-    {buy&&<Modal title="补充虚拟筹码" onClose={()=>setBuy(false)}><p className="muted">当前余额 <b>{fmt(s.me.balance)}</b></p><form onSubmit={buyIn}><label>本次买入数量<input inputMode="numeric" maxLength={19} value={buyAmount} onChange={e=>setBuyAmount(e.target.value)} aria-label="买入数量"/></label><p className="fine">虚拟娱乐筹码，无需支付。每次至少 {fmt(s.config.minBuyIn)}。</p>{participating&&<p className="error">本手结束前不能补码，包括已弃牌玩家。</p>}{error&&<p className="error">{error}</p>}<button className="primary wide" disabled={blocked||participating||!integer(buyAmount)||BigInt(buyAmount)<BigInt(s.config.minBuyIn)||BigInt(buyAmount)+BigInt(s.me.balance)>1000000000n}>确认买入</button><button type="button" className="text-button wide" onClick={()=>setBuy(false)}>暂不买入，继续观战</button></form></Modal>}
+    {selected&&<Modal title={selected.seatNo+'号位 · '+selected.nickname} onClose={()=>setSeatDetail(null)}>
+      <p>剩余筹码 <b>{fmt(selected.balance)}</b></p><Profit value={selected.profit}/>
+      {h?.players[selected.userId]&&<><p>本轮投入 {fmt(h.players[selected.userId].street)}</p>
+        <div className="cards">{h.players[selected.userId].hole.map((c:string|null,i:number)=><Card key={i} value={c}/>)}</div>
+        {result&&<p>{netLabel(h.players[selected.userId].net)}</p>}</>}
+    </Modal>}
+    {buy&&<Modal title="补充虚拟筹码" onClose={()=>setBuy(false)}><p className="muted">当前余额 <b>{fmt(s.me.balance)}</b></p><form onSubmit={buyIn}><label>本次买入数量<input inputMode="numeric" maxLength={19} value={buyAmount} onChange={e=>setBuyAmount(e.target.value)} aria-label="买入数量"/></label><p className="fine">虚拟娱乐筹码，无需支付。每次至少 {fmt(s.config.minBuyIn)}。</p>{buyBlocked&&<p className="error">仍在争池，弃牌或结算后可补码。</p>}{error&&<p className="error">{error}</p>}<button className="primary wide" disabled={blocked||buyBlocked||!integer(buyAmount)||BigInt(buyAmount)<BigInt(s.config.minBuyIn)||BigInt(buyAmount)+BigInt(s.me.balance)>1000000000n}>确认买入</button><button type="button" className="text-button wide" onClick={()=>setBuy(false)}>暂不买入，继续观战</button></form></Modal>}
     {reduce&&<Modal title="减少自己的筹码" onClose={()=>setReduce(false)}><form onSubmit={reduceChips}><p>当前余额 <b>{fmt(s.me.balance)}</b></p><label>减少数量<input inputMode="numeric" maxLength={19} value={reduceAmount} onChange={e=>setReduceAmount(e.target.value)} required aria-label="减少数量"/></label><div className="reduce-shortcuts">{[100,500,1000].map(n=><button type="button" key={n} disabled={BigInt(n)>BigInt(s.me.balance)} onClick={()=>setReduceAmount(String(n))}>{fmt(n)}</button>)}<button type="button" onClick={()=>setReduceAmount(s.me.balance)}>全部减去</button></div><p className="balance-preview">操作后余额 <strong>{integer(reduceAmount)&&BigInt(reduceAmount)<=BigInt(s.me.balance)?fmt(BigInt(s.me.balance)-BigInt(reduceAmount)):'—'}</strong></p><p className="fine">仅减少自己的虚拟筹码，操作会记录流水，无需支付。本手结束前不能减码。</p>{error&&<p className="error">{error}</p>}<button className="primary wide" disabled={blocked||participating||!integer(reduceAmount)||BigInt(reduceAmount)===0n||BigInt(reduceAmount)>BigInt(s.me.balance)}>确认减码</button></form></Modal>}
 
-    {history&&<Modal title="手牌记录" onClose={()=>{setHistory(null);setDetail(null)}}><div className="scroll-list">{history.length?history.map(x=><button className="history-item" key={x.id} onClick={async()=>setDetail(await api('/room/hands/'+x.id))}>第 {x.sequence} 手 · {stages[x.status]??x.status}<small>{new Date(x.createdAt).toLocaleString()}</small></button>):<p>尚无手牌记录</p>}{detail&&<div className="history-detail"><div className="cards">{detail.board.map((c:string)=><Card value={c} small key={c}/>)}</div>{Object.values(detail.players).map((p:any)=><div key={p.id}>{p.seat}号位 <div className="cards">{p.hole.map((c:string|null,i:number)=><Card value={c} small key={i}/>)}</div><span>{p.rankName} · 净变化 {fmt(p.net)} · 退回 {fmt(p.refund)}</span></div>)}</div>}</div></Modal>}
+    {history&&<Modal title="手牌记录" onClose={()=>{setHistory(null);setDetail(null)}}><div className="scroll-list">{history.length?history.map(x=><button className="history-item" key={x.id} onClick={async()=>setDetail(await api('/room/hands/'+x.id))}>第 {x.sequence} 手 · {stages[x.status]??x.status}<small>{new Date(x.createdAt).toLocaleString()}</small></button>):<p>尚无手牌记录</p>}{detail&&<div className="history-detail">{[detail.board,...(detail.secondBoard?[detail.secondBoard]:[])].map((board:string[],i)=><div className="cards" key={i}>{detail.secondBoard&&'第'+(i+1)+'套'}{board.map(c=><Card value={c} small key={c}/>)}</div>)}{Object.values(detail.players).map((p:any)=><div key={p.id}>{p.seat}号位 <div className="cards">{p.hole.map((c:string|null,i:number)=><Card value={c} small key={i}/>)}</div><span>{p.showdown?.map((row:any)=>row.name).join(' / ')??p.rankName} · {netLabel(p.net)} · 退回 {fmt(p.refund)}</span></div>)}</div>}</div></Modal>}
     {ledger&&<Modal title="我的筹码流水" onClose={()=>setLedger(null)}><div className="scroll-list">{ledger.map(x=><p key={x.id}>{x.type} · {fmt(x.delta)} <small>{x.before} → {x.after} · {x.reason}</small></p>)}{!ledger.length&&<p>尚无流水</p>}</div></Modal>}
   </div>;
 }

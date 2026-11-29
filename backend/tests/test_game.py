@@ -7,9 +7,18 @@ def cards(s): return s.split()
 def h3(stacks=(1000,1000,1000),button=1):
     return start_hand([(str(i+1),i+1,n) for i,n in enumerate(stacks)],button,DEFAULT_CONFIG,100)
 def choose(h,action,target=None): act(h,h['actor'],action,target,101)
+def finish_runout(h):
+    if h['status']=='VOTING':
+        assert tick_runout(h,h['voteDeadline'])
+    while h['status']=='RUNOUT':
+        assert tick_runout(h,h['nextCardAt'])
+
 def drain(h,rng):
     steps=0
     while h['status']!='SETTLED':
+        if h['status']=='VOTING':
+            finish_runout(h)
+            break
         u=h['actor']; l=legal(h,u); a=rng.choice(l['actions'])
         if a in ('BET_TO','RAISE_TO'):
             lo=int(l['minRaiseTo']); hi=int(l['maxRaiseTo']); target=str(rng.randint(lo,hi))
@@ -111,7 +120,7 @@ def test_fold_winner_not_revealed_and_exit_allin_preserves():
     h=h3();choose(h,'FOLD');choose(h,'FOLD')
     assert h['status']=='SETTLED' and not h['board'] and not h['players']['3']['revealed']
     assert filtered_hand(h,'1')['players']['3']['hole']==[None,None]
-    assert filtered_hand(h,'observer')['players']['3']['hole']!=[None,None]
+    assert filtered_hand(h,'observer')['players']['3']['hole']==[None,None]
     h=h3((10,10,10));choose(h,'ALL_IN')
     p=h['players']['1'];force_fold(h,'1',100)
     assert not p['folded']
@@ -120,6 +129,8 @@ def test_allin_runout_does_not_skip_owing_stack():
     h=h3((20,10,10));choose(h,'ALL_IN')
     assert h['status']=='PREFLOP' and h['actor']=='2'
     choose(h,'ALL_IN')
+    assert h['status']=='VOTING' and not h['board']
+    finish_runout(h)
     assert h['status']=='SETTLED' and len(h['board'])==5 and len(h['burn'])==3
     assert all(p['revealed'] for p in h['players'].values())
 
@@ -130,7 +141,7 @@ def test_visibility_and_no_secret_keys():
     assert out['players']['2']['hole']==[None,None]
     h['players']['1']['folded']=True
     assert filtered_hand(h,'1')['players']['2']['hole']==[None,None]
-    assert all(None not in p['hole'] for p in filtered_hand(h,'viewer')['players'].values())
+    assert all(p['hole']==[None,None] for p in filtered_hand(h,'viewer')['players'].values())
 
 def test_bigint_natural_award():
     h=h3((1_000_000_000,)*3)
@@ -176,13 +187,13 @@ def test_heads_up_only_big_blind_and_full_action_clock():
     assert h['sbSeat'] is None and h['sb']==0 and h['bbSeat']==9
     assert h['players']['a']['gross']==0 and h['players']['b']['gross']==10 and h['pot']==10
     assert h['actor']=='a' and h['actionStartsAt']==h['dealUntil']
-    assert h['actionDeadline']-h['actionStartsAt']==30
+    assert h['actionDeadline']-h['actionStartsAt']==pytest.approx(30)
     assert h['dealUntil']>100 and h['dealOrder']==['b','a']
     act(h,'a','CALL',None,102)
     act(h,'b','CHECK',None,102)
     assert h['status']=='FLOP' and h['actor']=='b'
     assert len(h['boardDealtAt'])==3 and len(set(h['boardDealtAt']))==3
-    assert h['actionStartsAt']==h['boardUntil'] and h['actionDeadline']-h['actionStartsAt']==30
+    assert h['actionStartsAt']==h['boardUntil'] and h['actionDeadline']-h['actionStartsAt']==pytest.approx(30)
     while h['status']!='SETTLED':
         l=legal(h,h['actor']);act(h,h['actor'],'CHECK' if 'CHECK' in l['actions'] else 'CALL',None,110)
     assert sum(p['net'] for p in h['players'].values())==0
@@ -190,8 +201,90 @@ def test_heads_up_only_big_blind_and_full_action_clock():
 def test_all_in_runout_deals_each_board_card_in_order():
     h=start_hand([('a',1,10),('b',8,10)],1,DEFAULT_CONFIG,100)
     act(h,'a','ALL_IN',None,102)
+    finish_runout(h)
     assert h['status']=='SETTLED' and len(h['board'])==5
     assert all(b>a for a,b in zip(h['boardDealtAt'],h['boardDealtAt'][1:]))
     assert h['boardDealtAt'][0]>=h['dealUntil']
     assert h['boardUntil']>h['boardDealtAt'][-1]
     assert sum(p['stack'] for p in h['players'].values())==20
+
+@pytest.mark.parametrize('shared',[0,3,4])
+def test_unanimous_two_boards_paced_and_private(shared):
+    h=h3((100,100,100))
+    while len(h['board'])<shared:
+        choose(h,'CALL' if 'CALL' in legal(h,h['actor'])['actions'] else 'CHECK')
+    while h['actor']:
+        choose(h,'ALL_IN')
+    assert h['status']=='VOTING'
+    prefix=list(h['board'])
+    for p in filtered_hand(h,'viewer')['players'].values():
+        assert p['hole']==[None,None]
+    with pytest.raises(RuleError): vote_runs(h,'viewer',2,105)
+    vote_runs(h,'1',2,105)
+    with pytest.raises(RuleError): vote_runs(h,'1',2,106)
+    vote_runs(h,'2',2,106); vote_runs(h,'3',2,107)
+    assert h['status']=='RUNOUT' and all(p['revealed'] for p in h['players'].values())
+    assert h['nextCardAt']==110 and not tick_runout(h,109.99)
+    while len(h['board'])<5:
+        before=len(h['board'])
+        assert tick_runout(h,h['nextCardAt'])
+        assert len(h['board'])==before+1 and h['secondBoard']==prefix
+    tick_runout(h,h['nextCardAt'])
+    assert len(h['secondBoard'])==(3 if shared==0 else shared+1)
+    finish_runout(h)
+    assert h['secondBoard'][:shared]==prefix
+    used=h['burn']+h['board']+h['secondBoard'][shared:]+[c for p in h['players'].values() for c in p['hole']]
+    assert len(used)==h['cursor']==len(set(used))
+    assert sum(p['stack'] for p in h['players'].values())==300
+    assert [run['amount'] for run in h['pots'][0]['runs']]==[150,150]
+    for p in h['players'].values():
+        for board,show in zip([h['board'],h['secondBoard']],p['showdown']):
+            assert len(show['cards'])==5 and rank5(show['cards'])==evaluate(board+p['hole'])
+
+def test_single_vote_ends_ballot_and_odd_split():
+    h=h3((15,15,15))
+    while h['actor']: choose(h,'ALL_IN')
+    vote_runs(h,'1',1,105)
+    assert h['status']=='RUNOUT' and 'secondBoard' not in h
+    finish_runout(h)
+    h=h3((15,15,15))
+    while h['actor']: choose(h,'ALL_IN')
+    for u in h['players']: vote_runs(h,u,2,105)
+    finish_runout(h)
+    assert [r['amount'] for r in h['pots'][0]['runs']]==[23,22]
+
+
+def test_two_runs_split_each_side_pot_and_can_play_the_board():
+    # Button at seat one: deal two rounds to b, c, a, then burn before each street.
+    fixed = ('Kc Qc Ac Kd Qd Ad '
+             '2c 2h 4s 6d 3c 8h 4c Th '
+             '5c Ts Js Qs 6c Ks 7c As').split()
+    deck = fixed + [r+s for r in RANKS for s in SUITS if r+s not in fixed]
+    h = start_hand([('a',1,100), ('b',2,200), ('c',3,250)], 1, DEFAULT_CONFIG, 100, deck)
+    while h['actor']:
+        actions=legal(h,h['actor'])['actions']
+        choose(h,'ALL_IN' if 'ALL_IN' in actions else 'CALL')
+    for uid in h['players']:
+        vote_runs(h,uid,2,105)
+    finish_runout(h)
+    main, side = h['pots']
+    assert [r['awards'] for r in main['runs']] == [{'a':150},{'b':50,'c':50,'a':50}]
+    assert [r['awards'] for r in side['runs']] == [{'b':100},{'b':50,'c':50}]
+    assert all(p['showdown'][1] == {'cards':h['secondBoard'], 'name':'皇家同花顺'}
+               for p in h['players'].values())
+    assert h['players']['c']['stack'] == 150
+    assert sum(p['net'] for p in h['players'].values()) == 0
+
+
+def test_vote_deadline_defaults_to_one_even_after_partial_consent():
+    h=h3()
+    while h['actor']:
+        choose(h,'ALL_IN')
+    deadline=h['voteDeadline']
+    vote_runs(h,'1',2,deadline-1)
+    assert not tick_runout(h,deadline-.1)
+    with pytest.raises(RuleError):
+        vote_runs(h,'2',2,deadline)
+    assert tick_runout(h,deadline)
+    assert h['status']=='RUNOUT' and h['board']==[] and 'secondBoard' not in h
+    assert not tick_runout(h,deadline+2.9)

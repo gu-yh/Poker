@@ -29,7 +29,8 @@ def shuffled():
     for i in range(51, 0, -1):
         j = secrets.randbelow(i+1)
         cards[i], cards[j] = cards[j], cards[i]
-    return cards
+    cut = 1 + secrets.randbelow(51)
+    return cards[cut:] + cards[:cut]
 
 def rank5(cards):
     vals = sorted((RANKS.index(c[0])+2 for c in cards), reverse=True)
@@ -121,24 +122,47 @@ def settle(h):
     if h['status'] in ('SETTLED','VOID'): return
     refund_excess(h)
     alive=[uid for uid,p in h['players'].items() if not p['folded']]
-    ranks={uid:evaluate(h['players'][uid]['hole']+h['board']) for uid in alive} if len(alive)>1 else {}
-    if len(alive)>1:
-        for uid in alive:
-            p=h['players'][uid]; p['revealed']=True
-            p['rankName']='皇家同花顺' if ranks[uid]==(8,14) else NAMES[ranks[uid][0]]
-    pots=build_pots(h)
+    boards = [h['board']]
+    if 'secondBoard' in h:
+        boards.append(h['secondBoard'])
+    ranks = []
+    for board in boards:
+        scores = {}
+        if len(alive) > 1:
+            for uid in alive:
+                p = h['players'][uid]
+                # Board-first order prefers the board when equivalent five-card hands tie.
+                best = max(combinations(board + p['hole'], 5), key=rank5)
+                score = rank5(best)
+                name = '皇家同花顺' if score == (8,14) else NAMES[score[0]]
+                p.setdefault('showdown', []).append(dict(cards=list(best), name=name))
+                p.update(revealed=True, rankName=p['showdown'][0]['name'])
+                scores[uid] = score
+        ranks.append(scores)
+    pots = build_pots(h)
     for pot in pots:
-        eligible=pot['eligible']
+        eligible = pot['eligible']
         require(bool(eligible),'POT_INVARIANT','底池资格异常，停止结算',503)
-        if len(alive)==1: winners=alive
-        else:
-            best=max(ranks[u] for u in eligible); winners=[u for u in eligible if ranks[u]==best]
-        order=[u for u in circular(h,h['button']) if u in winners]
-        base,extra=divmod(pot['amount'],len(winners)); awards={}
-        for i,u in enumerate(order):
-            award=base+(i<extra); p=h['players'][u]
-            transfer(h,p,award,'POT_AWARD'); p['payout']+=award; h['pot']-=award; awards[u]=award
-        pot.update(winners=winners,awards=awards)
+        pot.update(runs=[], awards={}, winners=[])
+        half, remainder = divmod(pot['amount'], len(boards))
+        for index, scores in enumerate(ranks):
+            share = half + (index < remainder)
+            if not share:
+                continue
+            best_score = max((scores.get(u, ()) for u in eligible))
+            winners = [u for u in circular(h,h['button']) if u in eligible and scores.get(u, ()) == best_score]
+            base, odd = divmod(share, len(winners))
+            awards = {u: base + (i < odd) for i,u in enumerate(winners)}
+            pot['runs'].append(dict(amount=share, winners=winners, awards=awards))
+            for u,n in awards.items():
+                if u not in pot['winners']:
+                    pot['winners'].append(u)
+                pot['awards'][u] = pot['awards'].get(u,0) + n
+        for u,n in pot['awards'].items():
+            if n:
+                transfer(h,h['players'][u],n,'POT_AWARD')
+                h['players'][u]['payout'] += n
+                h['pot'] -= n
     h['pots']=pots
     for p in h['players'].values(): p['net']=p['payout']+p['refund']-p['gross']
     require(h['pot']==0 and sum(p['net'] for p in h['players'].values())==0,'CONSERVATION','结算守恒异常',503)
@@ -169,8 +193,51 @@ def advance(h, after_seat, now):
             set_actor(h,pending[0],now); return
         if h['status']=='RIVER': settle(h); return
         if len(actors)<=1:
-            for p in alive: p['revealed']=True
+            refund_excess(h)
+            h.update(status='VOTING', actor=None, actionDeadline=None,
+                     votes={}, voteDeadline=max(now,h.get('dealUntil',0),h.get('boardUntil',0))+15)
+            return
         next_street(h,now); after_seat=h['button']
+
+def begin_runout(h, count, now):
+    for p in h['players'].values():
+        if not p['folded']:
+            p['revealed'] = True
+    if count == 2:
+        h['secondBoard'] = list(h['board'])
+        h['secondBoardDealtAt'] = list(h['boardDealtAt'])
+    h.update(status='RUNOUT', sharedCount=len(h['board']), nextCardAt=now+3)
+
+
+def vote_runs(h, uid, count, now):
+    require(h['status']=='VOTING' and now<h['voteDeadline'], 'VOTE_CLOSED','投票已结束')
+    require(uid in h['players'] and not h['players'][uid]['folded'], 'NOT_ELIGIBLE','仅争池玩家可投票')
+    require(type(count) is int and count in (1,2), 'INVALID_VOTE','请选择发一次或两次',422)
+    require(uid not in h['votes'], 'ALREADY_VOTED','已投票')
+    h['votes'][uid] = count
+    if count == 1 or len(h['votes']) == sum(not p['folded'] for p in h['players'].values()):
+        begin_runout(h,count,now)
+
+
+def tick_runout(h, now):
+    if h['status']=='VOTING' and now>=h['voteDeadline']:
+        begin_runout(h,1,now)
+        return True
+    if h['status']!='RUNOUT' or now<h['nextCardAt']:
+        return False
+    second = len(h['board']) == 5
+    board = h['secondBoard'] if second else h['board']
+    times = h['secondBoardDealtAt'] if second else h['boardDealtAt']
+    if len(board) in (0,3,4):
+        h['burn'].extend(draw(h,1))
+    count = 3 if second and not board else 1
+    board.extend(draw(h,count))
+    times.extend([now]*count)
+    h.update(boardUntil=now+.48, nextCardAt=now+3)
+    if len(board)==5 and (second or 'secondBoard' not in h):
+        settle(h)
+    return True
+
 
 def start_hand(stacks, button, config, now, deck=None, hand_id=None):
     """stacks: (user id, fixed seat, stack). Deck injection exists only in Python tests."""
@@ -184,7 +251,7 @@ def start_hand(stacks, button, config, now, deck=None, hand_id=None):
         h['players'][uid]=dict(id=uid,seat=seat,stack=stack,initial=stack,hole=[],street=0,committed=0,
                                gross=0,folded=False,actedAt=None,reopen=h['bb'],timeouts=0,payout=0,refund=0,net=0,revealed=False,rankName='',lastAction='')
     order=circular(h,button)
-    h.update(dealStartedAt=now,dealOrder=order,dealInterval=.16,dealUntil=now+(len(order)*2-1)*.16+.48,boardDealtAt=[],boardUntil=0)
+    h.update(cutStartedAt=now,dealStartedAt=now+.7,dealOrder=order,dealInterval=.16,dealUntil=now+.7+(len(order)*2-1)*.16+.48,boardDealtAt=[],boardUntil=0)
     for _ in range(2):
         for uid in order: h['players'][uid]['hole'].extend(draw(h,1))
     if len(ordered)==2:
@@ -221,13 +288,13 @@ def act(h, uid, action, target, now, automatic=False):
     p['actedAt']=h['currentBet']; p['reopen']=h['lastRaise']
     p['timeouts']=p['timeouts']+1 if automatic else 0
     p['lastAction']={'FOLD':'弃牌','CHECK':'过牌','CALL':'跟注','BET_TO':'下注','RAISE_TO':'加注','ALL_IN':'全下'}[action]+(' · 超时' if automatic else '')
-    h['actions'].append(dict(userId=uid,action=action,amount=invested,targetTotal=p['street'],automatic=automatic))
+    h['actions'].append(dict(userId=uid,action=action,amount=invested,targetTotal=p['street'],automatic=automatic,allIn=bool(invested and not p['stack'])))
     advance(h,p['seat'],now)
     return h
 
 def force_fold(h,uid,now):
     p=h['players'][uid]
-    if p['folded'] or not p['stack']: return
+    if h['status'] in ('VOTING','RUNOUT') or p['folded'] or not p['stack']: return
     if h['actor']==uid: act(h,uid,'FOLD',None,now); return
     p['folded']=True; p['lastAction']='退出弃牌'
     h['actions'].append(dict(userId=uid,action='FOLD',amount=0,targetTotal=p['street'],automatic=True))
@@ -244,14 +311,28 @@ def reveal_player(h, uid):
 
 def filtered_hand(h, uid):
     if not h: return None
-    spectator=uid not in h['players']
     out={k:h[k] for k in ('id','status','button','bb','sb','sbSeat','bbSeat','board','pot','pots','actor','currentBet','lastRaise','turnToken','actionDeadline')}
-    for k in ('dealStartedAt','dealOrder','dealInterval','dealUntil','boardDealtAt','boardUntil','actionStartsAt'):
+    for k in ('cutStartedAt','dealStartedAt','dealOrder','dealInterval','dealUntil','boardDealtAt','boardUntil','actionStartsAt'):
         if k in h: out[k]=h[k]
+    for key in ('secondBoard','secondBoardDealtAt','sharedCount','resultStartedAt'):
+        if key in h:
+            out[key]=h[key]
+    if h['status']=='RUNOUT':
+        out['nextCardAt']=h['nextCardAt']
+    if h['status']=='VOTING':
+        out['vote']=dict(deadline=h['voteDeadline'], cast=len(h['votes']),
+                         eligible=sum(not p['folded'] for p in h['players'].values()),
+                         mine=h['votes'].get(uid))
+    out['actionCount']=len(h['actions'])
+    last = h['actions'][-1] if h['actions'] else {}
+    out['latestAction']='ALL_IN' if last.get('allIn') else last.get('action')
     out['players']={}
     for u,p in h['players'].items():
         q={k:v for k,v in p.items() if k not in ('actedAt','reopen','hole')}
-        q['hole']=p['hole'] if spectator or u==uid or p['revealed'] else [None,None]
+        visible = u==uid or p['revealed']
+        q['hole']=p['hole'] if visible else [None,None]
+        if not visible:
+            q.pop('showdown',None)
         out['players'][u]=q
     out['legalActions']=legal(h,uid)
     out['canShowCards']=can_reveal_player(h,uid)
