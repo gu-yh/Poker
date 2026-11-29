@@ -332,3 +332,22 @@ body:has(.app){overflow:hidden}
   white-space:nowrap;color:#ffe7a4;background:#12271ee8;border-radius:4px;padding:1px 4px}
 @media(max-width:600px){.pot-chips{--chip-width:17px;--chip-height:10px;--stack-step:2px;--stack-gap:10px;height:22px}}
 @media(prefers-reduced-motion:reduce){.pot-chips{transition:none}}
+
+.ledger-list {font-variant-numeric:tabular-nums}
+.ledger-group + .ledger-group {margin-top:20px}
+.ledger-group > header,.ledger-line,.ledger-hole {display:flex;align-items:center;gap:8px}
+.ledger-group > header {justify-content:space-between;border-bottom:1px solid var(--line);padding-bottom:8px;flex-wrap:wrap}
+.ledger-group h3 {margin:0;color:var(--gold);font-size:16px}
+.ledger-hole,.ledger-balance,.ledger-reason {color:#aebdac;font-size:13px;line-height:1.6}
+.ledger-hole {gap:5px}
+.ledger-hole .card.small {width:30px;height:41px;font-size:15px;padding:2px 4px;line-height:1}
+.ledger-hole .card.small span {font-size:17px}
+.ledger-group ul {margin:0;padding:0;list-style:none}
+.ledger-group li {padding:9px 0}
+.ledger-group li + li {border-top:1px solid var(--line)}
+.ledger-line {justify-content:space-between;font-size:16px}
+.ledger-line .credit {color:#a5d9ae}
+.ledger-line .debit {color:#edb09a}
+.ledger-balance {margin-top:3px}
+.ledger-reason {overflow-wrap:anywhere}
+.ledger-more {width:100%;margin-top:12px}

@@ -561,11 +561,25 @@ def hand_detail(hid:str,req:Request):
         return ok(money_json(game.filtered_hand(h.snapshot,u.id)))
 
 @app.get('/api/v1/me/ledger')
-def my_ledger(req:Request,page:int=1):
+def my_ledger(req:Request,page:int=1,beforeId:int|None=None):
     with DB() as db:
         u,_=auth_request(db,req)
-        rows=db.scalars(select(Ledger).where(Ledger.account=='player:'+u.id).order_by(Ledger.id.desc()).offset(max(0,page-1)*50).limit(50))
-        return ok([ledger_json(x) for x in rows])
+        own_hole = Hand.snapshot[('players', u.id, 'hole')]
+        query = (select(Ledger, Hand.sequence_no, own_hole)
+                 .outerjoin(Hand, Hand.id == Ledger.hand_id)
+                 .where(Ledger.account == 'player:' + u.id)
+                 .order_by(Ledger.id.desc()))
+        if beforeId is not None:
+            query = query.where(Ledger.id < beforeId)
+        else:
+            query = query.offset(max(0, page - 1) * 50)
+        result = []
+        for entry, sequence, cards in db.execute(query.limit(50)):
+            valid_cards = (isinstance(cards, list) and len(cards) == 2
+                           and all(isinstance(c, str) and re.fullmatch(r'[2-9TJQKA][cdhs]', c) for c in cards)
+                           and cards[0] != cards[1])
+            result.append(dict(ledger_json(entry), handSequence=sequence, holeCards=cards if valid_cards else None))
+        return ok(result)
 
 def ledger_json(x):
     return dict(id=x.id,group=x.transfer_group_id,userId=x.user_id,handId=x.hand_id,type=x.type,delta=str(x.delta),before=str(x.before),after=str(x.after),reason=x.reason,requestId=x.request_id,createdAt=x.created_at.isoformat())

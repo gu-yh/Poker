@@ -128,6 +128,8 @@ def test_multiplayer_permissions_idempotency_and_restart_snapshot(env):
         hid=st['hand']['id'];uid=st['me']['id']
         assert all(p['hole']==[None,None] for u,p in st['hand']['players'].items() if u!=uid)
         vs=state(clients[3]);assert all(p['hole']==[None,None] for p in vs['hand']['players'].values())
+        assert clients[3].get('/api/v1/me/ledger').json()['data'] == []
+        assert all('holeCards' not in row for row in admin.get('/api/v1/admin/ledger').json()['data'])
         # Mid-hand buy-ins/adjustments and out-of-turn commands cannot move chips.
         r,_=command(admin,acsrf,st,'BUY_IN',{'amount':'200'});assert r.json()['error']['code']=='HAND_IN_PROGRESS'
         userlist=admin.get('/api/v1/admin/users').json()['data'];target=next(u for u in userlist if u['username']=='alice')
@@ -169,6 +171,16 @@ def test_multiplayer_permissions_idempotency_and_restart_snapshot(env):
             r,body=command(cli,tokens[i],own,'ACT',payload);assert r.status_code==200,r.text
             assert request(cli,'POST','/room/commands',tokens[i],json=body).json()==r.json()
         assert st['phase']=='RESULT' and st['hand']['pot']=='0'
+        for player_id, index in ids.items():
+            cli = clients[index]
+            entries = cli.get('/api/v1/me/ledger').json()['data']
+            played = [entry for entry in entries if entry['handId'] == hid]
+            assert played and all(entry['userId'] == player_id and entry['handSequence'] == st['sequence']
+                                  and entry['holeCards'] == h['players'][player_id]['hole'] for entry in played)
+            buy_in = next(entry for entry in entries if entry['type'] == 'BUY_IN')
+            assert buy_in['handId'] is None and buy_in['holeCards'] is None and buy_in['handSequence'] is None
+            older = cli.get('/api/v1/me/ledger?beforeId='+str(entries[0]['id'])).json()['data']
+            assert older == entries[1:]
         with DB() as db:audit_ledger(db)
         # Viewer can be disabled/deleted, and deleted username never reused.
         request(admin,'PATCH','/admin/users/'+viewer['id'],acsrf,json={'disabled':True})
