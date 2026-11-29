@@ -69,7 +69,7 @@ def main():
         assert res.json()['error']['code']=='DEALING',res.text()
         admin.wait_for_function('()=>window.cardAnimations.filter(x=>x.seat==="board").length===3')
         flop=sorted(admin.evaluate('window.cardAnimations.filter(x=>x.seat==="board")'),key=lambda x:x['dealAt'])
-        assert all(abs((b['delay']-a['delay'])-.38)<.02 for a,b in zip(flop,flop[1:])),flop
+        assert all(abs(b['delay']-a['delay'])<.02 for a,b in zip(flop,flop[1:])),flop
         cmd(a,'ACT',{'action':'CHECK'});cmd(admin,'ACT',{'action':'CHECK'})
         assert q.state(admin)['hand']['status']=='TURN'
         cmd(a,'ACT',{'action':'CHECK'});cmd(admin,'ACT',{'action':'CHECK'})
@@ -93,9 +93,9 @@ def main():
         dialog=management.get_by_role('dialog',name='清零所有人盈亏');dialog.get_by_role('button',name='确认清零所有人盈亏',exact=True).click();dialog.wait_for(state='hidden')
         admin.wait_for_function('()=>document.querySelector(".fit-seat.is-self .player-profit").textContent==="平水 0"')
         users=q.call(admin,'/admin/users');assert all(u['profit']=='0' for u in users) and before=={u['id']:u['balance'] for u in users}
-        report.append('两人仅大盲、轮流逐张发4张手牌、翻牌3张依次发出、转牌河牌动画、发完再计时及禁止提前行动通过')
+        report.append('两人仅大盲、轮流逐张发4张手牌、翻牌3张同时发出、转牌河牌动画、发完再计时及禁止提前行动通过')
         report.append('自己的手牌仅头像旁显示、累计水上绿色/水下红色、刷新保留、不计补减码、一键清零并实时同步、弃牌自选亮牌通过')
-        # Three-player all-in: all five community cards must still deal sequentially.
+        # Three-player all-in: the flop appears together, followed by turn and river.
         cmd(b,'TAKE_SEAT',{'seatNo':3});cmd(b,'READY')
         for page in [admin,a]:
             st=q.state(page);seat=next(x for x in st['seats'] if x['userId']==st['me']['id'])
@@ -111,11 +111,11 @@ def main():
                 q.wait_until(lambda:q.state(admin)['phase']=='RESULT',24)
                 break
             actor=st['hand']['actor'];own=q.state(players[actor]);legal=own['hand']['legalActions'];cmd(players[actor],'ACT',{'action':'ALL_IN' if 'ALL_IN' in legal['actions'] else 'CALL' if 'CALL' in legal['actions'] else 'CHECK'})
-        h=q.state(admin)['hand'];assert len(h['board'])==5 and all(b>a for a,b in zip(h['boardDealtAt'],h['boardDealtAt'][1:]))
+        h=q.state(admin)['hand'];assert len(h['board'])==5 and h['boardDealtAt'][0]==h['boardDealtAt'][1]==h['boardDealtAt'][2]<h['boardDealtAt'][3]<h['boardDealtAt'][4]
         admin.wait_for_function('()=>window.cardAnimations.filter(x=>x.seat==="board").length===5')
-        board=sorted(admin.evaluate('window.cardAnimations.filter(x=>x.seat==="board")'),key=lambda x:x['dealAt']);assert all(b['dealAt']-a['dealAt']>=2.99 for a,b in zip(board,board[1:])),board
+        board=sorted(admin.evaluate('window.cardAnimations.filter(x=>x.seat==="board")'),key=lambda x:x['dealAt']);assert all(b['dealAt']-a['dealAt']>=2.99 for a,b in zip(board[2:],board[3:])),board
         admin.wait_for_timeout(550);q.screenshot(admin,'all-in-result');viewport.capture(admin,'three-player',3)
-        report.append('三人全下连发公共牌：5张按服务端时间顺序逐张动画，结算展示时限从发完开始，通过')
+        report.append('三人全下连发公共牌：翻牌同时展示，再分开发转牌和河牌，结算展示时限从发完开始，通过')
         (ART/'animation-timings.json').write_text(json.dumps(dict(hole=animations,flop=flop,allInBoard=board),ensure_ascii=False,indent=2))
         assert not errors,errors
         (ART/'browser-report.json').write_text(json.dumps(dict(passed=report,pageErrors=errors),ensure_ascii=False,indent=2));print(json.dumps(report,ensure_ascii=False,indent=2))

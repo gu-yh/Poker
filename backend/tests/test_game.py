@@ -192,21 +192,37 @@ def test_heads_up_only_big_blind_and_full_action_clock():
     act(h,'a','CALL',None,102)
     act(h,'b','CHECK',None,102)
     assert h['status']=='FLOP' and h['actor']=='b'
-    assert len(h['boardDealtAt'])==3 and len(set(h['boardDealtAt']))==3
+    assert len(h['boardDealtAt'])==3 and len(set(h['boardDealtAt']))==1
     assert h['actionStartsAt']==h['boardUntil'] and h['actionDeadline']-h['actionStartsAt']==pytest.approx(30)
     while h['status']!='SETTLED':
         l=legal(h,h['actor']);act(h,h['actor'],'CHECK' if 'CHECK' in l['actions'] else 'CALL',None,110)
     assert sum(p['net'] for p in h['players'].values())==0
 
-def test_all_in_runout_deals_each_board_card_in_order():
+def test_all_in_runout_deals_flop_together_then_turn_and_river():
     h=start_hand([('a',1,10),('b',8,10)],1,DEFAULT_CONFIG,100)
     act(h,'a','ALL_IN',None,102)
     finish_runout(h)
     assert h['status']=='SETTLED' and len(h['board'])==5
-    assert all(b>a for a,b in zip(h['boardDealtAt'],h['boardDealtAt'][1:]))
+    flop1,flop2,flop3,turn,river=h['boardDealtAt']
+    assert flop1==flop2==flop3 and turn-flop3==3 and river-turn==3
     assert h['boardDealtAt'][0]>=h['dealUntil']
     assert h['boardUntil']>h['boardDealtAt'][-1]
     assert sum(p['stack'] for p in h['players'].values())==20
+
+@pytest.mark.parametrize('seen',[1,2])
+def test_resume_partial_flop_from_previous_version(seen):
+    h=start_hand([('a',1,10),('b',8,10)],1,DEFAULT_CONFIG,100)
+    act(h,'a','ALL_IN',None,102)
+    vote_runs(h,'a',1,103)
+    h['burn'].extend(draw(h,1))
+    h['board'].extend(draw(h,seen))
+    h['boardDealtAt'].extend([106]*seen)
+    prefix=h['board'][:]
+    assert tick_runout(h,109)
+    assert h['board'][:seen]==prefix and len(h['board'])==3 and len(h['burn'])==1
+    assert h['boardDealtAt'][seen:]==[109]*(3-seen)
+    finish_runout(h)
+    assert h['status']=='SETTLED' and len(h['burn'])==3
 
 @pytest.mark.parametrize('shared',[0,3,4])
 def test_unanimous_two_boards_paced_and_private(shared):
@@ -228,7 +244,7 @@ def test_unanimous_two_boards_paced_and_private(shared):
     while len(h['board'])<5:
         before=len(h['board'])
         assert tick_runout(h,h['nextCardAt'])
-        assert len(h['board'])==before+1 and h['secondBoard']==prefix
+        assert len(h['board'])==(3 if before==0 else before+1) and h['secondBoard']==prefix
     tick_runout(h,h['nextCardAt'])
     assert len(h['secondBoard'])==(3 if shared==0 else shared+1)
     finish_runout(h)
