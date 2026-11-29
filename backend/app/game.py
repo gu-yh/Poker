@@ -168,14 +168,19 @@ def settle(h):
     require(h['pot']==0 and sum(p['net'] for p in h['players'].values())==0,'CONSERVATION','结算守恒异常',503)
     h.update(status='SETTLED',actor=None,actionDeadline=None)
 
+def deal_board_street(h, board, times, at):
+    if len(board) in (0,3,4):
+        h['burn'].extend(draw(h,1))
+    # A snapshot from a previous version can contain an unfinished flop.
+    count=max(1,3-len(board))
+    board.extend(draw(h,count))
+    times.extend([at]*count)
+    h['boardUntil']=at+.48
+
 def next_street(h,now):
     refund_excess(h)
-    h['burn'].extend(draw(h,1))
-    count=3 if h['status']=='PREFLOP' else 1
     deal_from=max(now,h.get('dealUntil',0),h.get('boardUntil',0))
-    h.setdefault('boardDealtAt',[]).extend(deal_from+i*.38 for i in range(count))
-    h['boardUntil']=deal_from+(count-1)*.38+.48
-    h['board'].extend(draw(h,count))
+    deal_board_street(h,h['board'],h.setdefault('boardDealtAt',[]),deal_from)
     h['status']={'PREFLOP':'FLOP','FLOP':'TURN','TURN':'RIVER'}[h['status']]
     h['currentBet']=0; h['lastRaise']=h['bb']
     for p in h['players'].values(): p.update(street=0,actedAt=None,reopen=h['bb'])
@@ -228,12 +233,8 @@ def tick_runout(h, now):
     second = len(h['board']) == 5
     board = h['secondBoard'] if second else h['board']
     times = h['secondBoardDealtAt'] if second else h['boardDealtAt']
-    if len(board) in (0,3,4):
-        h['burn'].extend(draw(h,1))
-    count = 3 if second and not board else 1
-    board.extend(draw(h,count))
-    times.extend([now]*count)
-    h.update(boardUntil=now+.48, nextCardAt=now+3)
+    deal_board_street(h,board,times,now)
+    h['nextCardAt']=now+3
     if len(board)==5 and (second or 'secondBoard' not in h):
         settle(h)
     return True

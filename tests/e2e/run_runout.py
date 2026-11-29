@@ -20,6 +20,14 @@ def main():
             context.add_init_script("""{
               if(!localStorage.getItem('table-notify')) localStorage.setItem('table-notify','off');
               window.notes=[];window.plays=0;window.forTestHidden=false;
+              window.payoutFlights=[];
+              const animate=Element.prototype.animate;
+              Element.prototype.animate=function(frames,options){
+                if(this.classList.contains('payout-flight')){
+                  window.payoutFlights.push({seat:Number(this.dataset.seat),end:frames.at(-1).transform});
+                }
+                return animate.call(this,frames,options);
+              };
               Object.defineProperty(document,'hidden',{get:()=>window.forTestHidden});
               document.hasFocus=()=>!window.forTestHidden;
               window.Notification=new Proxy(Notification,{construct(cls,args){
@@ -105,6 +113,7 @@ def main():
         for uid,page in players.items():
             if uid!=folded:
                 page.get_by_role('button',name='同意发两次').click()
+        q.wait_until(lambda:q.state(observer)['hand']['status']=='RUNOUT')
         hand=q.state(observer)['hand']
         assert hand['status']=='RUNOUT' and hand['board']==hand['secondBoard']==[]
         assert hand['players'][folded]['hole']==[None,None]
@@ -112,16 +121,22 @@ def main():
         observer.reload()
         q.connected(observer)
         # No future cards should be sent, including on reconnect.
-        assert len(q.state(observer)['hand']['board'])<=1
-        q.wait_until(lambda:len(q.state(observer)['hand']['board'])==1,6)
+        assert len(q.state(observer)['hand']['board']) in (0,3)
+        q.wait_until(lambda:len(q.state(observer)['hand']['board'])==3,6)
+        assert observer.get_by_text('下一张',exact=False).count()==0
         q.wait_until(lambda:q.state(observer)['phase']=='RESULT',32)
         result=q.state(observer)['hand']
         assert len(set(result['board']+result['secondBoard']))==10
-        assert all(y-x>=2.99 for x,y in zip(result['boardDealtAt'],result['boardDealtAt'][1:]))
-        assert result['secondBoardDealtAt'][0]==result['secondBoardDealtAt'][2]
+        for key in ('boardDealtAt','secondBoardDealtAt'):
+            a,b,c,turn,river=result[key]
+            assert a==b==c and turn-c>=2.99 and river-turn>=2.99
         assert result['secondBoardDealtAt'][0]-result['boardDealtAt'][-1]>=2.99
         assert sum(int(p['stack']) for p in result['players'].values())==1700
         observer.locator('.result-summary').wait_for()
+        expected_seats=sorted(p['seat'] for p in result['players'].values() if int(p['payout'])>0)
+        flights=observer.evaluate('window.payoutFlights')
+        assert sorted(f['seat'] for f in flights)==expected_seats,flights
+        assert all(f['end']!='translate(0px,0px)' for f in flights)
         assert observer.locator('.best-five .card').count()==5
         assert observer.locator('.pot-list').inner_text().count('主池')==2
         assert observer.locator('.best-card').count()==5
