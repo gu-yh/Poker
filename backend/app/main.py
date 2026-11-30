@@ -59,7 +59,7 @@ def serialize(x):
 
 def money_json(v,key=''):
     """Amounts on the wire are strings; identifiers/versions/timestamps stay numbers."""
-    money_keys={'balance','stack','initial','street','committed','gross','payout','refund','net','pot','currentBet','lastRaise','bb','sb','amount','delta','before','after','smallBlind','bigBlind','minBuyIn','targetTotal'}
+    money_keys={'balance','stack','initial','street','committed','gross','payout','refund','net','pot','currentBet','lastRaise','bb','sb','amount','delta','before','after','smallBlind','bigBlind','minBuyIn','targetTotal','topUp'}
     if isinstance(v,dict):
         return {k:({u:str(n) for u,n in val.items()} if k=='awards' else money_json(val,k)) for k,val in v.items()}
     if isinstance(v,list): return [money_json(x,key) for x in v]
@@ -235,10 +235,20 @@ async def recover(db,row,r):
         if s and not game.involved(r,uid): s.update(ready=False,readyDeadline=now+30+r['config']['readyTimeoutSeconds'])
     if r['version']>0:
         r['recoveryUntil']=now+30
-        if game.active(r):
+        if game.active(r) and r['hand']['status'] in ('VOTING','RUNOUT'):
+            h=r['hand']
+            if h['status']=='VOTING':
+                h['voteDeadline']=r['recoveryUntil']+15
+            else:
+                h['nextCardAt']=r['recoveryUntil']+3
+        elif game.active(r):
             r['hand']['actionDeadline']=now+30+r['hand']['timeout']
             r['hand']['turnToken']=secrets.token_urlsafe(20)
-        elif r['phase']=='RESULT': r['deadline']=now+30+r['config']['resultDisplaySeconds']
+        elif r['phase']=='RESULT':
+            h=r['hand']
+            h['resultStartedAt']=r['recoveryUntil']
+            pages=sum(len(p.get('showdown',[])) for p in h['players'].values())
+            r['deadline']=r['recoveryUntil']+max(pages*2,r['config']['resultDisplaySeconds'])
         elif r['phase']=='STARTING': r.update(phase='WAITING',deadline=None)
     save(db,row,r,'RECOVERY_STARTED')
 
@@ -451,7 +461,9 @@ def balance_transaction(token,csrf,data,name,rid,digest):
         require(time.time()>=r.get('recoveryUntil',0),'ROOM_RECOVERING','服务恢复中，请等待重连窗口结束',503)
         require(not r.get('maintenance'),'ROOM_MAINTENANCE','房间维护中',503)
         require(m.get('inRoom'),'NOT_IN_ROOM','请先重新进入房间')
-        require(not game.involved(r,uid),'HAND_IN_PROGRESS','本手结算前不能补码或减码')
+        player=r['hand']['players'][uid] if game.involved(r,uid) else None
+        require(not player or (name=='BUY_IN' and player['folded']),
+                'HAND_IN_PROGRESS','弃牌后可补码；本手结算后可减码')
         expected=data.get('expectedBalanceVersion')
         require(expected is None or type(expected) is int and expected==u.balance_version,'BALANCE_CONFLICT','你的余额已变化，已同步最新余额，请重新确认金额')
         n=game.amount(data['payload'].get('amount'))
@@ -459,6 +471,9 @@ def balance_transaction(token,csrf,data,name,rid,digest):
             require(r['config']['minBuyIn']<=n<=game.LIMIT and u.balance+n<=game.LIMIT,'INVALID_AMOUNT','买入必须达到最低金额且买入后余额不超过10亿',422)
             throttle(('buyin',uid),int(os.environ.get('BUYIN_PER_MINUTE','10')),60)
             move(db,uid,n,'system','BUY_IN',actor=uid,reason='虚拟娱乐筹码买入',request_id=rid)
+            if player:
+                player['topUp']=player.get('topUp',0)+n
+                player['stack']+=n
             game.log(r,f'{u.nickname} 买入 {n}')
         else:
             require(0<n<=u.balance,'INVALID_AMOUNT','减码数量必须大于0且不能超过自己的余额',422)
@@ -514,9 +529,9 @@ async def commands(req:Request):
                     return old.response,None,None
                 require(time.time()>=r.get('recoveryUntil',0),'ROOM_RECOVERING','服务恢复中，请等待重连窗口结束',503)
                 require(not r.get('maintenance'),'ROOM_MAINTENANCE','房间维护中',503)
-                require(data.get('expectedVersion')==r['version'],'STATE_CONFLICT','牌桌状态已更新，请查看后重新确认')
+                require(name=='VOTE_RUNS' or data.get('expectedVersion')==r['version'],'STATE_CONFLICT','牌桌状态已更新，请查看后重新确认')
                 users=all_users(db)
-                if name=='SHOW_CARDS':
+                if name in ('SHOW_CARDS','VOTE_RUNS'):
                     require(r.get('hand') and data.get('handId')==r['hand']['id'],'STALE_HAND','手牌已变化')
                 if name=='ACT':
                     require(game.active(r) and data.get('handId')==r['hand']['id'],'STALE_HAND','手牌已变化')
@@ -546,11 +561,25 @@ def hand_detail(hid:str,req:Request):
         return ok(money_json(game.filtered_hand(h.snapshot,u.id)))
 
 @app.get('/api/v1/me/ledger')
-def my_ledger(req:Request,page:int=1):
+def my_ledger(req:Request,page:int=1,beforeId:int|None=None):
     with DB() as db:
         u,_=auth_request(db,req)
-        rows=db.scalars(select(Ledger).where(Ledger.account=='player:'+u.id).order_by(Ledger.id.desc()).offset(max(0,page-1)*50).limit(50))
-        return ok([ledger_json(x) for x in rows])
+        own_hole = Hand.snapshot[('players', u.id, 'hole')]
+        query = (select(Ledger, Hand.sequence_no, own_hole)
+                 .outerjoin(Hand, Hand.id == Ledger.hand_id)
+                 .where(Ledger.account == 'player:' + u.id)
+                 .order_by(Ledger.id.desc()))
+        if beforeId is not None:
+            query = query.where(Ledger.id < beforeId)
+        else:
+            query = query.offset(max(0, page - 1) * 50)
+        result = []
+        for entry, sequence, cards in db.execute(query.limit(50)):
+            valid_cards = (isinstance(cards, list) and len(cards) == 2
+                           and all(isinstance(c, str) and re.fullmatch(r'[2-9TJQKA][cdhs]', c) for c in cards)
+                           and cards[0] != cards[1])
+            result.append(dict(ledger_json(entry), handSequence=sequence, holeCards=cards if valid_cards else None))
+        return ok(result)
 
 def ledger_json(x):
     return dict(id=x.id,group=x.transfer_group_id,userId=x.user_id,handId=x.hand_id,type=x.type,delta=str(x.delta),before=str(x.before),after=str(x.after),reason=x.reason,requestId=x.request_id,createdAt=x.created_at.isoformat())
@@ -856,6 +885,10 @@ async def ws_room(ws:WebSocket):
 
 STATIC=Path(os.environ.get('STATIC_DIR',Path(__file__).resolve().parents[2]/'frontend'/'dist'))
 if (STATIC/'assets').exists(): app.mount('/assets',StaticFiles(directory=STATIC/'assets'),name='assets')
+@app.get('/turn-notifications.js')
+def turn_notifications():
+    return FileResponse(STATIC/'turn-notifications.js',media_type='application/javascript',headers={'Cache-Control':'no-cache'})
+
 @app.get('/{path:path}')
 def frontend(path:str):
     require(not path.startswith(('api/','ws/','health/')),'NOT_FOUND','接口不存在',404)

@@ -16,13 +16,13 @@
 - 无公开注册。首个管理员由部署者通过私密环境变量配置，只在空数据库创建；没有通用默认凭据。
 - 首次登录必须改密。密码为 8～128 字符，仅存 Argon2id 哈希；用户名为 1～32 位 ASCII 字母、数字或下划线，唯一性不区分大小写。
 - 普通账号由管理员创建；管理员可调整虚拟筹码和房间配置、查看流水、清零累计盈亏。管理员账号不可删除或禁用。
-- 参赛者只能看到本人、正常摊牌或已主动公开的手牌。该手从未参赛的观战者可查看玩家暗牌；弃牌、退出或重新登录不能改变本手身份权限。
+- 参赛者只能看到本人、正常摊牌或已主动公开的手牌。观众只能看到已公开手牌，弃牌、退出或重新登录不能改变本手身份权限。
 - 牌堆、烧牌、密码哈希、会话资料不通过游戏或管理接口公开。
 
 ## 筹码与恢复
 
 - 所有筹码操作记录双分录流水；玩家余额等于对应账户余额，全部账户合计为零。
-- 下注目标额是本轮累计投入。补码、减码与管理员调整不计入累计牌局盈亏；正在本手中的玩家需等待结算后补减码。
+- 下注目标额是本轮累计投入。补码、减码与管理员调整不计入累计牌局盈亏；弃牌后可立即补码，新增筹码下一手可用。争池者补码及参与者减码须等待结算。
 - 余额版本、房间版本、连接代次与请求幂等键用于拒绝过期操作和重复扣款。金额通过十进制字符串传输，前端使用 BigInt。
 - PostgreSQL 保存权威房间状态、牌序、投入、底池与流水；单应用进程通过 advisory lock 持有房间。
 - 重启恢复已提交状态并提供重连窗口；数据库中断时停止写入。损坏状态或账本进入维护，不自动清零。
@@ -48,7 +48,7 @@
 
 统一 POST /api/v1/room/commands，正文为 requestId、command、handId（适用时）、expectedVersion、connectionEpoch、payload。
 
-支持 ENTER_ROOM、TAKE_SEAT(seatNo)、LEAVE_SEAT、READY、CANCEL_READY、SPECTATE、LEAVE_ROOM、BUY_IN(amount)、ACT(action,targetTotal?)。
+支持 ENTER_ROOM、TAKE_SEAT(seatNo)、LEAVE_SEAT、READY、CANCEL_READY、SPECTATE、LEAVE_ROOM、BUY_IN(amount)、REDUCE_CHIPS(amount)、SHOW_CARDS、VOTE_RUNS(count)、ACT(action,targetTotal?)。
 
 - ENTER_ROOM 在建立有效牌桌连接并拿到 connectionEpoch 后执行，重连恢复不必再次 ENTER_ROOM。
 - BUY_IN/ENTER_ROOM 等非行动命令也要幂等，状态相关命令执行前校验版本。
@@ -103,7 +103,7 @@
 - 全部座位的公开信息、准备截止、在线/离线及等待标记。
 - 本手参与者、庄家/盲注、公共牌、底池、当前行动人及 actionDeadline。
 - 当前用户身份、余额、手牌、离场/观战意向、legalActions、toCall、minRaiseTo、maxRaiseTo、raiseAllowed。
-- 观战者获准看到的全部暗牌；参与者快照只携带依法可见的牌。
+- 实时快照和历史均按同一规则过滤暗牌。
 
 任何对外状态变化递增 roomVersion；单纯 PING/PONG 不递增。客户端丢版本、乱序或超过事件保留窗口时请求完整快照，不凭动画拼凑最终余额。更新消息可采用完整过滤快照简化第一版；最多 50 人时可接受。
 

@@ -229,3 +229,125 @@ body:has(.app){overflow:hidden}
 .app .activity-sidebar:not(.expanded) .activity-toggle{width:26px;min-height:100px;padding:7px 2px;font-size:10px;gap:7px}
 .app .activity-sidebar:not(.expanded) .activity-label{height:66px;min-height:66px;flex-basis:66px;letter-spacing:3px}
 @media(max-width:600px){.app .game-content{padding-left:28px;padding-right:28px}.app .activity-sidebar:not(.expanded) .activity-toggle{width:22px;font-size:9px}}
+
+/* Live table: use the reserved action strip for turn feedback without shifting the felt. */
+.app .notice{font-size:13px;min-height:27px;line-height:19px}
+.app .notice.turn-notice{color:#182419;background:#f2cf7c;font-weight:750;font-size:16px;text-align:center}
+.turn-notice span{color:inherit}
+.app .stable-dock.your-turn{border-top:3px solid #f5cf70;background:#223827}
+.stable-dock.your-turn .turn-label{font-size:20px;color:#ffe4a6}
+.seat-detail-button{background:transparent;border:0;padding:0;width:100%;color:inherit}
+.fit-stage .fit-seat-title strong,.fit-stage .fit-status{font-size:14px;line-height:1.1}
+.fit-stage .fit-bank{font-size:17px}
+.fit-stage .table-status,.app .room-meta,.action-context{font-size:14px}
+.app .stable-dock .phase-control{margin-left:auto;width:auto;min-width:90px;height:100%}
+.app .stable-dock .phase-control button,.stable-dock .actions button,.stable-dock .shortcuts button{font-size:16px}
+.personal-reveal{display:flex;align-items:center;gap:6px;white-space:nowrap;color:#f4d48c}
+.personal-reveal button{font-size:14px;padding:2px 8px}
+.vote-progress{align-self:center;color:#efd492;font-size:16px}
+.vote-actions{display:flex;align-items:center;gap:12px}.vote-actions button{min-width:105px;font-size:16px}
+.fit-stage .board-row{display:flex;align-items:center;justify-content:center;gap:6px}
+.board-row>b{font-size:14px;color:#e8d498}
+.board-group.two-boards{--board-card-width:38px;display:grid;gap:4px}
+.dealt-card.best-card .card{outline:3px solid #ffd363;box-shadow:0 0 10px #ffc6519c}
+.fit-seat.showdown-focus{outline:3px solid #ffd363}
+.fit-seat.won-pot .fit-status{color:#ffdf91;font-weight:bold}
+.receipt{color:#e7f2d2;background:#284633}
+.dealer-cut{position:absolute;z-index:2;top:36%;padding:12px 18px 12px 54px;
+  color:#ffdf91;background:#173526;border-radius:8px;font-size:15px}
+.dealer-cut i{position:absolute;left:16px;top:8px;width:18px;height:25px;border-radius:3px;background:#365b45;border:1px solid #dcc88e}
+.dealer-cut i+i{animation:cut-pack .7s ease-in-out both}
+@keyframes cut-pack{0%,100%{transform:translate(2px,-2px)}50%{transform:translate(15px,-8px) rotate(12deg)}}
+@media(prefers-reduced-motion:reduce){.dealer-cut i+i,.dealt-card.dealing{animation:none}}
+@media(max-width:600px){
+  .app .notice{font-size:12px;min-height:23px}.app .notice.turn-notice{font-size:15px}
+  .turn-notice span,.personal-reveal span{display:none}
+  .app .stable-dock .shortcuts button{font-size:14px}
+  .app .stable-dock .turn-label{font-size:15px}
+  .app .stable-dock.your-turn .turn-label{font-size:17px}
+  .app .game-content{padding-left:16px;padding-right:16px}
+  .app .activity-sidebar:not(.expanded) .activity-toggle{width:15px}
+  .fit-stage.dense-seats .fit-seat-inner{display:grid;grid-template-rows:auto auto 1fr auto;padding:1px 2px;gap:0}
+  .dense-seats .fit-finance{display:block}
+  .dense-seats .player-profit,.dense-seats .fit-avatar,.dense-seats .round-bet{display:none}
+  .fit-stage.dense-seats :is(.fit-seat-title strong,.fit-bank,.fit-status){font-size:12px}
+  .dense-seats .fit-seat-game{display:flex;align-items:center;justify-content:center;overflow:hidden}
+  .dense-seats .fit-hole{flex:0 1 auto}
+  .dense-seats .fit-badges b{font-size:8px}
+  .app .room-meta,.app .room-meta button{font-size:12px}
+}
+
+.stable-dock .result-summary{grid-row:3 / 6;min-height:0;overflow:auto;padding:2px 4px;display:flex;flex-direction:column;gap:5px}
+.result-best{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;font-size:16px;color:#ffe2a2}
+.result-best>b{font-size:14px}.best-five{display:flex;gap:3px}
+.best-five .card.small{width:29px;height:36px;font-size:14px;padding:0 2px;line-height:1.1}
+.best-five .card.small span{font-size:14px}.result-summary .pot-list{display:flex;flex-wrap:wrap;gap:3px 12px;font-size:15px;color:#e4eee2}
+@media(max-width:600px){.result-best{gap:3px 8px}.result-summary .pot-list{font-size:14px}}
+.result-summary .pot-list{margin:0;align-self:flex-start;justify-content:flex-start;text-align:left}
+@media(max-width:600px){
+  .fit-stage .table-center{transform:translate(-50%,-50%);width:var(--fitted-center-width);height:auto;max-width:none}
+  .fit-stage .hand-meta{font-size:11px;gap:4px;margin:0 0 3px;line-height:1.25}
+  .fit-stage .hand-meta b{padding:2px}.fit-stage .pot-label{font-size:11px}
+  .fit-stage .pot-total{font-size:21px;line-height:1.15;margin:2px 0 5px}
+  .fit-stage .board-group{--board-card-width:clamp(15px,calc((var(--fitted-center-width) - 15px)/5),34px)}
+  .fit-stage .board-group.two-boards{--board-card-width:clamp(13px,calc((var(--fitted-center-width) - 34px)/5),30px)}
+  .fit-stage .board-row{gap:3px}.fit-stage .board-row>b{font-size:11px;line-height:1.2;width:24px}
+  .fit-stage .board{gap:2px}.fit-stage .board .card{padding:1px 2px}
+  .fit-stage .table-status{font-size:13px;height:auto;line-height:1.25;margin:4px 0 0}
+  .fit-stage.dense-seats .fit-seat-game,.fit-stage.dense-seats .fit-finance{display:flex;justify-content:center;align-items:center}
+  .fit-stage.dense-seats .fit-seat-inner{grid-template-rows:13px 13px minmax(0,1fr) 13px;overflow:hidden}
+  .fit-stage.dense-seats .fit-status{line-height:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .fit-stage.dense-seats .fit-badges{gap:0}
+  .fit-stage.dense-seats .fit-seat:not(.is-self) .fit-seat-title>span:first-child{display:none}
+  .fit-stage.dense-seats .fit-finance .player-profit,.fit-stage.dense-seats .round-bet{display:none}
+  .fit-stage.dense-seats .fit-hole .card.small{padding:1px 2px;line-height:1}
+  .app .stable-dock .action-hint{font-size:11px}
+}
+
+.fit-seat-title.seat-detail-button{position:static}
+.seat-detail-button::after{content:"";position:absolute;inset:0;z-index:2;border-radius:6px;cursor:pointer}
+.fit-stage.dense-seats .fit-seat.vacant .fit-seat-inner{display:block}
+
+.pot-chips{
+  --chip-width:21px;--chip-height:12px;--stack-step:2.6px;--stack-gap:13px;
+  display:inline-block;position:relative;flex:none;height:28px;
+  width:calc(var(--chip-width) + (var(--columns) - 1)*var(--stack-gap));
+  transition:opacity .2s;
+}
+.pot-chips[data-chips="0"]{display:none}
+.pot-chips.collected{opacity:0}
+.chip-disc{
+  --ink:#b44f42;
+  position:absolute;width:var(--chip-width);height:var(--chip-height);
+  left:calc(var(--column)*var(--stack-gap));bottom:calc(2px + var(--layer)*var(--stack-step));
+  border-radius:50%;border:1px solid #402e25;
+  background:repeating-conic-gradient(from 12deg,var(--ink) 0deg 39deg,#f2e0b5 39deg 60deg);
+  box-shadow:0 2px 0 #50392f,0 3px 2px #101b1680;
+}
+.chip-disc::after{content:"";position:absolute;inset:18% 16%;border-radius:50%;background:var(--ink);border:1px solid #efdcb08c}
+.chip-color-1{--ink:#427a6a}.chip-color-2{--ink:#ad792f}.chip-color-3{--ink:#675482}
+.payout-flight{position:absolute;z-index:24;pointer-events:none;opacity:0;width:0;height:0}
+.payout-flight .pot-chips{position:absolute;left:0;top:0;transform:translate(-50%,-50%)}
+.payout-flight b{position:absolute;left:0;top:9px;transform:translateX(-50%);font:700 13px/1.2 system-ui;
+  white-space:nowrap;color:#ffe7a4;background:#12271ee8;border-radius:4px;padding:1px 4px}
+@media(max-width:600px){.pot-chips{--chip-width:17px;--chip-height:10px;--stack-step:2px;--stack-gap:10px;height:22px}}
+@media(prefers-reduced-motion:reduce){.pot-chips{transition:none}}
+
+.ledger-list {font-variant-numeric:tabular-nums}
+.ledger-group + .ledger-group {margin-top:20px}
+.ledger-group > header,.ledger-line,.ledger-hole {display:flex;align-items:center;gap:8px}
+.ledger-group > header {justify-content:space-between;border-bottom:1px solid var(--line);padding-bottom:8px;flex-wrap:wrap}
+.ledger-group h3 {margin:0;color:var(--gold);font-size:16px}
+.ledger-hole,.ledger-balance,.ledger-reason {color:#aebdac;font-size:13px;line-height:1.6}
+.ledger-hole {gap:5px}
+.ledger-hole .card.small {width:30px;height:41px;font-size:15px;padding:2px 4px;line-height:1}
+.ledger-hole .card.small span {font-size:17px}
+.ledger-group ul {margin:0;padding:0;list-style:none}
+.ledger-group li {padding:9px 0}
+.ledger-group li + li {border-top:1px solid var(--line)}
+.ledger-line {justify-content:space-between;font-size:16px}
+.ledger-line .credit {color:#a5d9ae}
+.ledger-line .debit {color:#edb09a}
+.ledger-balance {margin-top:3px}
+.ledger-reason {overflow-wrap:anywhere}
+.ledger-more {width:100%;margin-top:12px}

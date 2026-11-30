@@ -127,7 +127,9 @@ def test_multiplayer_permissions_idempotency_and_restart_snapshot(env):
         assert st['phase']=='PLAYING'
         hid=st['hand']['id'];uid=st['me']['id']
         assert all(p['hole']==[None,None] for u,p in st['hand']['players'].items() if u!=uid)
-        vs=state(clients[3]);assert all(None not in p['hole'] for p in vs['hand']['players'].values())
+        vs=state(clients[3]);assert all(p['hole']==[None,None] for p in vs['hand']['players'].values())
+        assert clients[3].get('/api/v1/me/ledger').json()['data'] == []
+        assert all('holeCards' not in row for row in admin.get('/api/v1/admin/ledger').json()['data'])
         # Mid-hand buy-ins/adjustments and out-of-turn commands cannot move chips.
         r,_=command(admin,acsrf,st,'BUY_IN',{'amount':'200'});assert r.json()['error']['code']=='HAND_IN_PROGRESS'
         userlist=admin.get('/api/v1/admin/users').json()['data'];target=next(u for u in userlist if u['username']=='alice')
@@ -156,12 +158,29 @@ def test_multiplayer_permissions_idempotency_and_restart_snapshot(env):
         for _ in range(100):
             st=state(admin)
             if st['phase']=='RESULT':break
+            if st['hand']['status']=='VOTING':
+                vote,_=command(admin,acsrf,st,'VOTE_RUNS',{'count':1})
+                assert vote.status_code==200,vote.text
+                continue
+            if st['hand']['status']=='RUNOUT':
+                time.sleep(.35)
+                continue
             i=ids[st['hand']['actor']];cli=clients[i];own=state(cli);l=own['hand']['legalActions']
             a='ALL_IN' if 'ALL_IN' in l['actions'] else 'CALL' if 'CALL' in l['actions'] else 'CHECK'
             payload={'action':a,'turnToken':own['hand']['turnToken']}
             r,body=command(cli,tokens[i],own,'ACT',payload);assert r.status_code==200,r.text
             assert request(cli,'POST','/room/commands',tokens[i],json=body).json()==r.json()
         assert st['phase']=='RESULT' and st['hand']['pot']=='0'
+        for player_id, index in ids.items():
+            cli = clients[index]
+            entries = cli.get('/api/v1/me/ledger').json()['data']
+            played = [entry for entry in entries if entry['handId'] == hid]
+            assert played and all(entry['userId'] == player_id and entry['handSequence'] == st['sequence']
+                                  and entry['holeCards'] == h['players'][player_id]['hole'] for entry in played)
+            buy_in = next(entry for entry in entries if entry['type'] == 'BUY_IN')
+            assert buy_in['handId'] is None and buy_in['holeCards'] is None and buy_in['handSequence'] is None
+            older = cli.get('/api/v1/me/ledger?beforeId='+str(entries[0]['id'])).json()['data']
+            assert older == entries[1:]
         with DB() as db:audit_ledger(db)
         # Viewer can be disabled/deleted, and deleted username never reused.
         request(admin,'PATCH','/admin/users/'+viewer['id'],acsrf,json={'disabled':True})
@@ -241,7 +260,8 @@ def test_short_usernames_optional_reason_batch_reduction_and_voluntary_reveal(en
         for cli,ts in zip(clients,tokens):
             res,_=command(cli,ts,state(cli),'READY');assert res.status_code==200,res.text
         assert request(admin,'POST','/admin/room/resume',ats,json={}).status_code==200
-        end=time.monotonic()+5
+        # The previous hand may still be displaying its showdown.
+        end=time.monotonic()+20
         while state(admin)['phase']!='PLAYING' and time.monotonic()<end:time.sleep(.1)
         assert state(admin)['phase']=='PLAYING'
         request(admin,'POST','/admin/room/pause',ats,json={})
@@ -253,6 +273,17 @@ def test_short_usernames_optional_reason_batch_reduction_and_voluntary_reveal(en
         while state(admin)['phase']=='PLAYING':
             actor=state(admin)['hand']['actor'];cli,ts=ids[actor];st=state(cli)
             res,_=command(cli,ts,st,'ACT',{'action':'FOLD','turnToken':st['hand']['turnToken']});assert res.status_code==200,res.text
+            if state(admin)['phase']=='PLAYING':
+                folded=state(cli)
+                original=int(folded['me']['balance'])
+                res,buy=command(cli,ts,folded,'BUY_IN',{'amount':'200'},expectedBalanceVersion=folded['me']['balanceVersion'])
+                assert res.status_code==200,res.text
+                assert request(cli,'POST','/room/commands',ts,json=buy).json()==res.json()
+                after=state(cli)
+                assert int(after['me']['balance'])==original+200
+                assert after['hand']['players'][actor]['folded'] and after['hand']['players'][actor]['topUp']=='200'
+                assert not after['hand']['legalActions']['actions']
+                with DB() as db:audit_ledger(db)
         h=state(admin)['hand'];winner=next(uid for uid,p in h['players'].items() if not p['folded']);winner_cli,ts=ids[winner]
         loser=next(uid for uid in ids if uid!=winner);loser_cli,lts=ids[loser]
         assert state(loser_cli)['hand']['players'][winner]['hole']==[None,None]

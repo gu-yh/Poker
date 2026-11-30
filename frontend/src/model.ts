@@ -5,7 +5,7 @@ export function shortcut(mult:number,bet:string,bb:string,min:string,max:string,
   const target=base*BigInt(mult);
   return {target:target.toString(),disabled:!allowed || target<BigInt(min) || target>BigInt(max)};
 }
-export const stages: Record<string,string>={WAITING:'等待入座',STARTING:'即将发牌',PLAYING:'牌局进行中',RESULT:'本手结算',PREFLOP:'翻牌前',FLOP:'翻牌',TURN:'转牌',RIVER:'河牌',SETTLED:'结算',VOID:'手牌作废'};
+export const stages: Record<string,string>={WAITING:'等待入座',STARTING:'即将发牌',PLAYING:'牌局进行中',RESULT:'本手结算',PREFLOP:'翻牌前',FLOP:'翻牌',TURN:'转牌',RIVER:'河牌',VOTING:'全下投票',RUNOUT:'全下发牌',SETTLED:'结算',VOID:'手牌作废'};
 export type User={id:string;username:string;nickname:string;role:string;balance:string;balanceVersion:number;profit:string;mustChangePassword:boolean;disabled:boolean;deleted:boolean;createdAt:string};
 export type State=any;
 

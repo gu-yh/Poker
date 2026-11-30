@@ -36,7 +36,7 @@ def cmd(page,name,payload=None):
 def signin(page,name,pw):
     page.goto(BASE);page.get_by_label('用户名',exact=True).fill(name);page.get_by_label('密码',exact=True).fill(pw);page.get_by_role('button',name='登录并进入牌桌').click()
 
-def connected(page):page.wait_for_selector('.connection:not(.offline)')
+def connected(page):page.wait_for_selector('.connection:not(.offline)',state='attached')
 def wait_ui(page):
     version=state(page)['version']
     page.wait_for_function('(v)=>Number(document.querySelector(".app")?.dataset.roomVersion)>=v',arg=version)
@@ -114,7 +114,7 @@ def main():
         s=state(admin);uid=s['me']['id'];h=s['hand']
         assert h['actor']==uid
         assert all(q['hole']==[None,None] for u,q in h['players'].items() if u!=uid)
-        assert all(None not in q['hole'] for q in state(viewer)['hand']['players'].values())
+        assert all(q['hole']==[None,None] for q in state(viewer)['hand']['players'].values())
         # Network-level visibility evidence contains only authorized snapshots.
         (ART/'visibility.json').write_text(json.dumps({'player':h,'spectator':state(viewer)['hand']},ensure_ascii=False,indent=2))
         call(management,'/admin/room/pause','POST',{})
@@ -172,7 +172,12 @@ def main():
         call(management,'/admin/room/resume','POST',{});wait_until(lambda:state(admin)['phase']=='PLAYING')
         call(management,'/admin/room/pause','POST',{})
         while state(admin)['phase']=='PLAYING':
-            s=state(admin);page=players[s['hand']['actor']];cmd(page,'ACT',{'action':'ALL_IN'})
+            s=state(admin)
+            if s['hand']['status']=='VOTING':
+                cmd(admin,'VOTE_RUNS',{'count':1})
+                wait_until(lambda:state(admin)['phase']=='RESULT',24)
+                break
+            page=players[s['hand']['actor']];cmd(page,'ACT',{'action':'ALL_IN'})
         s=state(admin);h=s['hand'];assert [int(x['amount']) for x in h['pots']]==[600,400],h
         assert sorted(int(x['refund']) for x in h['players'].values())==[0,0,200]
         assert sum(int(x['stack']) for x in h['players'].values())==1200 and h['pot']=='0'
