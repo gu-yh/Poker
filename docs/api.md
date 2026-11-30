@@ -21,7 +21,7 @@
 每笔筹码变动有 player:{uid} 与 system 或 pot:{handId} 的相反分录。底池退款和派奖在同一数据库事务落账。账户合计必须为0，玩家余额必须等于其账户余额，账户必须等于历史分录和；当前活动手的 stack + pot 必须等于 initial 与弃牌后 topUp 的总和。
 
 
-## 1.3.0补充（接口补充）
+## 余额、盈亏与动画字段
 
 - `BUY_IN` / `REDUCE_CHIPS`：命令额外提交本人`expectedBalanceVersion`，不比较其他账号改变的房间`expectedVersion`；`payload.amount`为金额字符串。同账号变化返回`BALANCE_CONFLICT`，客户端拉取最新余额后重新确认。完整保留CSRF、connectionEpoch、本手资金锁及requestId校验。资金事务提交即响应，WebSocket随后发送合并后的最新快照；客户端不依赖收到每一个中间版本。
 - `POST /api/v1/admin/users/{uid}/chips`：`reason`可省略、为空或全空白；服务端写默认审计原因。`expectedBalanceVersion`及requestId仍必填。
@@ -35,6 +35,23 @@
 
 ## 全下投票与结算
 
-- `VOTE_RUNS` 提交当前 `handId`、`connectionEpoch`、`requestId` 和 `payload.count`（1 或 2）。服务端按本手与投票人去重，各玩家可同时投票。
+- `VOTE_RUNS` 提交当前 `handId`、`connectionEpoch`、`requestId` 和 `payload.count`（1 或 2）。服务端按本手与投票人去重，各玩家可同时投票；此命令不要求房间 `expectedVersion` 相同，但仍检查当前手牌、会话、连接代次、投票资格和截止时间。每人只能投一次，重复同一 `requestId` 返回原结果。
 - `VOTING` 快照提供 `vote.deadline/cast/eligible/mine`。投票结束后进入 `RUNOUT`，`nextCardAt` 给出下一次发牌时间，`board` 和 `secondBoard` 只包含已发公共牌，`sharedCount` 表示共享张数。
 - 结算后，`players[id].showdown` 按牌面顺序列出最佳五张与牌型，`pots[i].runs` 记录每套每池的金额、赢家与分配。未亮牌的弃牌者保留两张空值。
+
+## 个人筹码流水
+
+`GET /api/v1/me/ledger` 按当前登录用户过滤玩家账户，每页最多返回 50 条，按流水 `id` 倒序排列。可用 `page` 兼容原有页码查询；传入 `beforeId` 时，以 `id < beforeId` 取更早记录，优先于页码。下一页使用上一页最后一条的 `id`。
+
+每条记录保留 `id/group/userId/handId/type/delta/before/after/reason/requestId/createdAt`，并新增：
+
+| 字段 | 含义 |
+| --- | --- |
+| `handSequence` | 关联牌局的手数；账户变动没有关联牌局时为 `null` |
+| `holeCards` | 该用户在该手保存的两张有效底牌；无关联、缺失或无效时为 `null` |
+
+`delta/before/after` 为十进制字符串。个人流水只提取本人底牌，不返回其他玩家的牌；管理员流水保持纯账务字段。历史记录直接读取已保存的牌局，升级不回填或改写原有底牌。
+
+## 通知与静态资源
+
+`GET /turn-notifications.js` 提供浏览器通知所用的 Service Worker 脚本。系统通知需安全上下文与浏览器授权；音效与提醒开关由客户端保存，不改变服务端行动截止时间。音效资源随前端打包到 `/assets/table-audio/`。

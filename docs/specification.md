@@ -27,11 +27,24 @@
 - PostgreSQL 保存权威房间状态、牌序、投入、底池与流水；单应用进程通过 advisory lock 持有房间。
 - 重启恢复已提交状态并提供重连窗口；数据库中断时停止写入。损坏状态或账本进入维护，不自动清零。
 
+## 全下发牌与摊牌
+
+- 下注已锁定且公共牌未发完时进入 VOTING，争池玩家有 15 秒选择发一次或两次。全员同意发两次；任一人选一次或超时则发一次。
+- 投票结束后进入 RUNOUT 并公开争池者底牌。每套按街发牌，翻牌三张同时亮出，转牌和河牌分开发，每街约间隔 3 秒。投票前已有公共牌由两套共用。
+- 每个主池、边池分别分给各套牌面，奇数筹码归第一套；同套平分的余数按庄家左侧顺时针分配。
+- 结算按玩家、牌面依次展示最佳五张与牌型，展示时间至少覆盖全部摊牌页。亮牌和准备下一手互相独立。
+
+## 个人流水与反馈
+
+个人流水按牌局归类，显示当前用户自己的底牌、中文账务操作、变动额与前后余额。买入、减码和管理员调码显示为账户变动。分页游标与字段见 [API 说明](api.md#个人筹码流水)。
+
+牌桌提供切牌、发牌和行动音效、桌内回合提示及可选系统通知。浏览器后台通知需要 HTTPS 或 localhost、用户授权及保持牌桌打开；提醒不会延长实际行动时限。
+
 ## HTTP API 契约
 
 金额字段统一十进制整数字符串。修改类请求要求 CSRF、会话校验，游戏类还要求当前 connectionEpoch。统一响应 envelope：成功 {ok:true,data,roomVersion?}，失败 {ok:false,error:{code,message,details?}}，不向客户端暴露堆栈。
 
-### 13.1 身份与用户接口
+### 身份与用户接口
 
 | 方法与路径 | 入参/作用 |
 |---|---|
@@ -39,19 +52,20 @@
 | POST /api/v1/auth/logout | 撤销本人会话 |
 | GET /api/v1/auth/me | 当前用户、角色、余额、mustChangePassword、CSRF token |
 | POST /api/v1/auth/change-password | oldPassword, newPassword；其他会话全部撤销，当前会话轮换 |
-| GET /api/v1/me/ledger | 分页查询本人流水 |
+| GET /api/v1/me/ledger | `page` 或 `beforeId` 查询本人流水，含牌局手数与本人底牌；详见 [API 说明](api.md#个人筹码流水) |
 | GET /api/v1/room/state | 当前用户过滤后的完整快照 |
 | GET /api/v1/room/hands | 分页公开手牌摘要 |
 | GET /api/v1/room/hands/{handId} | 按本手身份过滤的结果与牌面 |
 
-### 13.2 房间命令
+### 房间命令
 
-统一 POST /api/v1/room/commands，正文为 requestId、command、handId（适用时）、expectedVersion、connectionEpoch、payload。
+统一 POST /api/v1/room/commands，正文含 requestId、command、handId（适用时）、connectionEpoch 和 payload。状态命令校验 expectedVersion，资金命令校验本人 expectedBalanceVersion；全下投票按当前手牌与投票资格校验。
 
 支持 ENTER_ROOM、TAKE_SEAT(seatNo)、LEAVE_SEAT、READY、CANCEL_READY、SPECTATE、LEAVE_ROOM、BUY_IN(amount)、REDUCE_CHIPS(amount)、SHOW_CARDS、VOTE_RUNS(count)、ACT(action,targetTotal?)。
 
 - ENTER_ROOM 在建立有效牌桌连接并拿到 connectionEpoch 后执行，重连恢复不必再次 ENTER_ROOM。
-- BUY_IN/ENTER_ROOM 等非行动命令也要幂等，状态相关命令执行前校验版本。
+- BUY_IN/REDUCE_CHIPS 校验本人余额版本；ENTER_ROOM 等状态命令校验房间版本。所有写命令均要求幂等。
+- VOTE_RUNS 要求当前 handId，count 为 1 或 2；每位争池玩家只能投一次，允许不同玩家并发投票。
 - ACT 必须同时匹配 handId、turnToken、expectedVersion、本人行动权；payload 中含 turnToken。
 - 对相同 userId/requestId，正文一致则返回原结果；正文不一致返回 IDEMPOTENCY_CONFLICT，不能重新执行。
 - 对过期版本返回 STATE_CONFLICT，客户端取新快照；不能盲目改 expectedVersion 后自动重放下注。
@@ -70,7 +84,7 @@
 }
 ```
 
-### 13.3 管理 API
+### 管理 API
 
 | 方法与路径 | 功能 |
 |---|---|
