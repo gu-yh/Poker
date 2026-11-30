@@ -2,7 +2,7 @@
 
 React + TypeScript + FastAPI + PostgreSQL 的单房间无上限德州扑克，支持 2～12 人、实时观战、管理台、边池、双分录筹码流水和故障恢复。筹码仅为虚拟积分，无支付、提现或抽水。
 
-当前游戏版本为 **1.4.0**，功能变化见 [更新说明](docs/changes-v1.4.md)。
+当前功能在 **1.4.0** 基础上加入全下发牌投票、摊牌展示、回合反馈与个人流水改进，详见 [最新更新说明](docs/changes-pr2.md)。历史布局更新见 [1.4.0 说明](docs/changes-v1.4.md)。
 
 ## 安装与启动
 
@@ -47,6 +47,12 @@ bash scripts/smoke_test.sh
 - 累计盈亏只统计已结算牌局，补减码和管理员调整不计入；管理员可以清零累计盈亏。
 - 结算后参赛者可以选择亮牌。观众只能看到已公开的手牌。全下支持投票发两次，按牌面和底池分别结算。
 - 固定座位环始终展示，本人位于底部正中；底牌逐张发，三张翻牌同时亮出，发完开始行动倒计时，底部操作区在不同阶段保持稳定。
+- 摊牌依次展示各玩家的最佳五张牌与牌型，并显示各底池归属和筹码收取动画；亮牌与准备下一手可以分别操作。
+- 个人筹码流水按手归类，显示本人底牌、中文操作、变动额及前后余额，支持加载更早记录。
+
+## 音效与回合提醒
+
+牌桌右上角个人菜单可设置音效和系统回合通知。在 HTTPS 或 localhost 上允许浏览器通知并保持牌桌打开，切换标签页或窗口后，轮到本人可收到提醒。音效参考 [PokerTH Web Client](https://github.com/narmod/pokerth-web-client) 按动作区分的做法，采用 [Kenney Casino Audio](https://kenney.nl/assets/casino-audio)（CC0）。
 
 ## 开发与测试
 
@@ -72,10 +78,25 @@ npm run build
 
 ## 文档
 
+- [最新更新说明](docs/changes-pr2.md)
 - [游戏规则](docs/rules.md)
 - [功能与接口规范](docs/specification.md)
 - [API 与一致性说明](docs/api.md)
 - [部署与运维](docs/operations.md)
 - [测试说明](docs/testing.md)
 
-牌桌右上角个人菜单可设置音效和系统回合通知。在 HTTPS 或 localhost 上允许浏览器通知并保持牌桌打开，切换标签页或窗口后，轮到本人可收到提醒。音效参考 [PokerTH Web Client](https://github.com/narmod/pokerth-web-client) 按动作区分的做法，采用 [Kenney Casino Audio](https://kenney.nl/assets/casino-audio)（CC0）。
+## 致谢
+
+感谢 [@ypca-1](https://github.com/ypca-1) 为牌桌交互、全下发牌和个人筹码流水等功能所做的贡献。
+
+<table>
+  <tr>
+    <td align="center">
+      <a href="https://github.com/ypca-1">
+        <img src="https://avatars.githubusercontent.com/u/77319271?v=4" width="96" height="96" alt="ypca-1 的 GitHub 头像" />
+        <br />
+        <sub><b>ypca-1</b></sub>
+      </a>
+    </td>
+  </tr>
+</table>
