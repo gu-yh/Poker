@@ -35,7 +35,7 @@ def test_midhand_waiter_and_spectate_identity():
     for uid in ['1','2','3']:command(r,us,uid,'READY',{},0)
     tick(r,us,3);command(r,us,'4','TAKE_SEAT',{'seatNo':4},4)
     assert '4' not in r['hand']['players'] and seat_for(r,'4')['waiting']
-    assert all(None not in p['hole'] for p in filtered_hand(r['hand'],'4')['players'].values())
+    assert all(p['hole']==[None,None] for p in filtered_hand(r['hand'],'4')['players'].values())
     command(r,us,'1','SPECTATE',{},4)
     assert seat_for(r,'1')['sitOut'] and filtered_hand(r['hand'],'1')['players']['2']['hole']==[None,None]
 
@@ -57,3 +57,17 @@ def test_config_ranges():
     import pytest
     for change in [{'bigBlind':11},{'minBuyIn':199},{'maxSeats':1},{'actionTimeoutSeconds':9}]:
         with pytest.raises(RuleError):validate_config({**DEFAULT_CONFIG,**change})
+
+def test_result_cancel_ready_survives_and_show_does_not_delay_start():
+    r,us=fixture(2)
+    for uid in us: command(r,us,uid,'READY',{},0)
+    tick(r,us,3)
+    command(r,us,r['hand']['actor'],'ACT',{'action':'FOLD'},6)
+    command(r,us,'1','CANCEL_READY',{},7)
+    command(r,us,'1','SHOW_CARDS',{},7.5)
+    tick(r,us,r['deadline'])
+    assert r['phase']=='WAITING' and not seat_for(r,'1')['ready']
+    command(r,us,'1','READY',{},16)
+    deadline=r['deadline']
+    command(r,us,'2','SHOW_CARDS',{},17)
+    assert r['deadline']==deadline

@@ -14,11 +14,11 @@
 
 全量权威快照通过 SNAPSHOT / ROOM_UPDATED / PLAYER_ACTED / MEMBERS_CHANGED 等事件推送，携带 eventId、roomVersion、serverTime。客户端忽略旧版本。新连接接管旧连接。服务端15秒心跳，30秒无PONG视为离线；刷新不能重设行动截止时间。
 
-过滤函数 game.filtered_hand 同时用于实时快照与历史。暗牌只对自己、已亮牌身份或该手从未参赛的观众可见。deck、burn、cursor、transfers、内部行动权限字段不投递。管理房间摘要也不包含暗牌。
+过滤函数 game.filtered_hand 同时用于实时快照与历史。玩家可以看自己的底牌。其他玩家及观众只可见已经公开的牌。deck、burn、cursor、transfers、内部行动权限字段不投递。管理房间摘要也不包含暗牌。
 
 数据模型采用关系表 + JSON 权威状态：用户、会话、余额账户、双分录流水、幂等请求、动作索引、手牌历史、座位唯一索引、outbox、管理审计单独建表；房间成员及手牌参与者的完整恢复字段保存在 room.snapshot / hands.snapshot。每次命令以房间行锁和版本串行提交这些数据。JSON 并非浏览器本地存储，也不是仅牌局结束才保存。
 
-每笔筹码变动有 player:{uid} 与 system 或 pot:{handId} 的相反分录。底池退款和派奖在同一数据库事务落账。账户合计必须为0，玩家余额必须等于其账户余额，账户必须等于历史分录和；当前活动手的 stack + pot 必须等于 initial 总和。
+每笔筹码变动有 player:{uid} 与 system 或 pot:{handId} 的相反分录。底池退款和派奖在同一数据库事务落账。账户合计必须为0，玩家余额必须等于其账户余额，账户必须等于历史分录和；当前活动手的 stack + pot 必须等于 initial 与弃牌后 topUp 的总和。
 
 
 ## 1.3.0补充（接口补充）
@@ -32,3 +32,9 @@
 - ACT在`actionStartsAt`之前返回DEALING，完整行动倒计时从发完起算。结算展示截止也涵盖剩余发牌时间。
 - 两人局`sb="0"`、`sbSeat=null`、只有`bbSeat`扣大盲；三人及以上按原规则。配置maxSeats允许2～12。
 - 结算后所有未公开手牌的参赛者均可SHOW_CARDS，包含弃牌者；命令需当前handId，公开会同步到实时状态及历史。
+
+## 全下投票与结算
+
+- `VOTE_RUNS` 提交当前 `handId`、`connectionEpoch`、`requestId` 和 `payload.count`（1 或 2）。服务端按本手与投票人去重，各玩家可同时投票。
+- `VOTING` 快照提供 `vote.deadline/cast/eligible/mine`。投票结束后进入 `RUNOUT`，`nextCardAt` 给出下一次发牌时间，`board` 和 `secondBoard` 只包含已发公共牌，`sharedCount` 表示共享张数。
+- 结算后，`players[id].showdown` 按牌面顺序列出最佳五张与牌型，`pots[i].runs` 记录每套每池的金额、赢家与分配。未亮牌的弃牌者保留两张空值。

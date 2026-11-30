@@ -13,7 +13,7 @@ report=[];errors=[];measurements=[];panels={}
 def rects(page):
     return page.evaluate('''()=>{
       const rect=e=>{const r=e.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height}};
-      return {stage:rect(document.querySelector('.table-viewport')),panel:rect(document.querySelector('.stable-dock')),centre:rect(document.querySelector('.table-center')),rail:rect(document.querySelector('.activity-toggle')),controls:Object.fromEntries(['.actions','.actions>button:first-child','.amount-input','.shortcuts','.clock-slot'].map(s=>[s,rect(document.querySelector(s))])),seats:[...document.querySelectorAll('.fit-seat')].map(e=>({...rect(e),seat:Number(e.dataset.seat),occupied:!!e.dataset.userId,self:e.classList.contains('is-self')})),sw:document.documentElement.scrollWidth,sh:document.documentElement.scrollHeight,w:innerWidth,h:innerHeight};
+      return {stage:rect(document.querySelector('.table-viewport')),panel:rect(document.querySelector('.stable-dock')),centre:rect(document.querySelector('.table-center')),rail:rect(document.querySelector('.activity-toggle')),controls:Object.fromEntries(['.actions','.actions>button:first-child','.amount-input','.shortcuts','.clock-slot'].filter(s=>document.querySelector(s)).map(s=>[s,rect(document.querySelector(s))])),seats:[...document.querySelectorAll('.fit-seat')].map(e=>({...rect(e),seat:Number(e.dataset.seat),occupied:!!e.dataset.userId,self:e.classList.contains('is-self')})),sw:document.documentElement.scrollWidth,sh:document.documentElement.scrollHeight,w:innerWidth,h:innerHeight};
     }''')
 
 def overlap(a,b):return a['x']<b['x']+b['w']-.5 and a['x']+a['w']>b['x']+.5 and a['y']<b['y']+b['h']-.5 and a['y']+a['h']>b['y']+.5
@@ -38,7 +38,7 @@ def check(page,label,occupied,save=False,sizes=SIZES):
             assert abs(own['x']+own['w']/2-w/2)<1,(label,'self not page-centred',own,w)
             assert abs(own['y']+own['h']-stage['y']-stage['h']+6)<1,(label,'self not at bottom',own,stage)
         assert page.locator('.fit-bank .seat-chip').count()==occupied
-        assert page.locator('.action-dock .card').count()==0
+        assert page.locator('.action-dock .card').count()==page.locator('.best-five .card').count()
         assert not page.locator('.your-turn-banner').count()
         # All phases use precisely the same available table and control rectangles.
         geometry={**m['controls'],'panel':m['panel'],'stage':stage}
