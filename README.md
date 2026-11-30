@@ -2,7 +2,7 @@
 
 React + TypeScript + FastAPI + PostgreSQL 的单房间无上限德州扑克，支持 2～12 人、实时观战、管理台、边池、双分录筹码流水和故障恢复。筹码仅为虚拟积分，无支付、提现或抽水。
 
-当前功能在 **1.4.0** 基础上加入全下发牌投票、摊牌展示、回合反馈与个人流水改进，详见 [最新更新说明](docs/changes-pr2.md)。历史布局更新见 [1.4.0 说明](docs/changes-v1.4.md)。
+当前版本为 **1.5.0**，更新内容见 [1.5.0 更新说明](docs/change-v1.5.md)。历史版本见 [1.4.0 更新说明](docs/changes-v1.4.md)。
 
 ## 安装与启动
 
@@ -78,7 +78,7 @@ npm run build
 
 ## 文档
 
-- [最新更新说明](docs/changes-pr2.md)
+- [1.5.0 更新说明](docs/change-v1.5.md)
 - [游戏规则](docs/rules.md)
 - [功能与接口规范](docs/specification.md)
 - [API 与一致性说明](docs/api.md)
