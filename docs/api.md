@@ -21,6 +21,14 @@
 每笔筹码变动有 player:{uid} 与 system 或 pot:{handId} 的相反分录。底池退款和派奖在同一数据库事务落账。账户合计必须为0，玩家余额必须等于其账户余额，账户必须等于历史分录和；当前活动手的 stack + pot 必须等于 initial 与弃牌后 topUp 的总和。
 
 
+## 暂离、头像、战绩与重置
+
+- `AWAY` 和 `RETURN` 通过房间命令发送。座位的 `awayAfterHand` 表示预约，`awayUntil` 是保座截止时间（Unix 秒）。暂离者从开局人数及发牌名单中排除。
+- `PUT /api/v1/me/avatar` 的 `avatar` 可为内置图案、恢复默认的 null，或 96 × 96 RGBA 像素的 Base64。浏览器居中裁剪，服务端只编码固定尺寸的 PNG。用户与座位快照仅含图案或摘要，登录后按 `GET /api/v1/avatars/{uid}/{digest}` 获取图片。
+- `GET /api/v1/room/hands` 支持 `mine=true`、精确手数 `sequence` 和向前翻页的 `before`（不含该手），每页最多 20 手。`GET /api/v1/room/standings?days=7` 返回净盈亏排名，days 为 0（全部）、1、7 或 30。
+- `POST /api/v1/admin/room/reset` 需管理员、CSRF、`requestId`、`expectedVersion` 和 `confirmation: "重置牌桌"`。在房间事务内检查活动手牌和未清底池、删除行动和手牌、重置房间、写入审计。房间版本保持递增；客户端根据 `resetVersion` 清理旧弹窗。重复请求返回原结果。
+- 连接代次变化后，已成功提交且正文完全一致的请求仍可取回回执。未提交的旧代次请求返回 `STALE_CONNECTION`，需按新状态重新确认。
+
 ## 余额、盈亏与动画字段
 
 - `BUY_IN` / `REDUCE_CHIPS`：命令额外提交本人`expectedBalanceVersion`，不比较其他账号改变的房间`expectedVersion`；`payload.amount`为金额字符串。同账号变化返回`BALANCE_CONFLICT`，客户端拉取最新余额后重新确认。完整保留CSRF、connectionEpoch、本手资金锁及requestId校验。资金事务提交即响应，WebSocket随后发送合并后的最新快照；客户端不依赖收到每一个中间版本。

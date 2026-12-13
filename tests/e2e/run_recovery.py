@@ -49,7 +49,7 @@ def main():
     wait(lambda:subprocess.run(['docker','exec',DB,'pg_isready','-U','holdem'],capture_output=True).returncode==0,30)
     # Secrets passed to docker through environment, never printed.
     env=os.environ.copy();env['DATABASE_URL']='postgresql+psycopg://holdem:'+password+'@'+DB+':5432/holdem';env['SESSION_SECRET']=secret
-    subprocess.run(['docker','run','-d','--name',APP,'--network','friends-holdem_default','-p','127.0.0.1:18001:8000','-v',str(ROOT/'backend')+':/srv/backend','-e','DATABASE_URL','-e','SESSION_SECRET','-e','BOOTSTRAP_ADMIN_USERNAME=test_admin','-e','BOOTSTRAP_ADMIN_PASSWORD=BootstrapTest!987','friends-holdem:1.4.0'],env=env,check=True,capture_output=True)
+    subprocess.run(['docker','run','-d','--name',APP,'--network','friends-holdem_default','-p','127.0.0.1:18001:8000','-v',str(ROOT/'backend')+':/srv/backend','-e','DATABASE_URL','-e','SESSION_SECRET','-e','BOOTSTRAP_ADMIN_USERNAME=test_admin','-e','BOOTSTRAP_ADMIN_PASSWORD=BootstrapTest!987','friends-holdem:1.6.0'],env=env,check=True,capture_output=True)
     wait(ready,40)
     admin=Player('test_admin','BootstrapTest!987');d=admin.call('/auth/change-password','POST',dict(oldPassword='BootstrapTest!987',newPassword='RecoveryAdmin!987'));admin.csrf=d['csrfToken']
     # Rotation creates new Cookie: httpx updates automatically.
@@ -109,7 +109,7 @@ def main():
     docker('stop','-t','2',APP)
     # CLI and non-split ownership; only this disposable service is stopped.
     env=os.environ.copy();env['DATABASE_URL']='postgresql+psycopg://holdem:'+password+'@'+DB+':5432/holdem';env['SESSION_SECRET']=secret
-    out=subprocess.run(['docker','run','--rm','--network','friends-holdem_default','-v',str(ROOT/'backend')+':/srv/backend','-e','DATABASE_URL','-e','SESSION_SECRET','friends-holdem:1.4.0','python','-m','app.cli','check-ledger'],env=env,capture_output=True,text=True,check=True)
+    out=subprocess.run(['docker','run','--rm','--network','friends-holdem_default','-v',str(ROOT/'backend')+':/srv/backend','-e','DATABASE_URL','-e','SESSION_SECRET','friends-holdem:1.6.0','python','-m','app.cli','check-ledger'],env=env,capture_output=True,text=True,check=True)
     assert '校验通过' in out.stdout
     report.append('恢复后完整双分录账本、账户、余额及托管CLI校验通过')
     (ROOT/'artifacts'/'recovery-report.json').write_text(json.dumps({'passed':report},ensure_ascii=False,indent=2))

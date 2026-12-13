@@ -1,5 +1,17 @@
 export const fmt = (n: string | number | bigint | undefined) => BigInt(n ?? 0).toLocaleString('zh-CN');
 export const integer = (v:string) => /^[0-9]+$/.test(v);
+const fractions = {'1/3池':[1n,3n], '半池':[1n,2n], '2/3池':[2n,3n], '满池':[1n,1n]} as const;
+type RaiseLimits = {toCall:string;minRaiseTo:string;maxRaiseTo:string;raiseAllowed:boolean};
+export function potShortcut(label:keyof typeof fractions,pot:string,currentBet:string,legal:RaiseLimits) {
+  const [numerator,denominator] = fractions[label];
+  const calledPot = BigInt(pot) + BigInt(legal.toCall);
+  const raise = (calledPot * numerator + denominator / 2n) / denominator;
+  const target = BigInt(currentBet) + raise;
+  return {
+    target:target.toString(),
+    disabled:!legal.raiseAllowed || raise===0n || target<BigInt(legal.minRaiseTo) || target>BigInt(legal.maxRaiseTo),
+  };
+}
 export function shortcut(mult:number,bet:string,bb:string,min:string,max:string,allowed:boolean) {
   const base=BigInt(bet)>BigInt(bb)?BigInt(bet):BigInt(bb);
   const target=base*BigInt(mult);

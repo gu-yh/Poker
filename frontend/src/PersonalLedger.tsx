@@ -32,7 +32,7 @@ export function LedgerEntries({entries}:{entries:LedgerEntry[]}){
     const first = group[0];
     return <section className="ledger-group" key={first.id}>
       <header>
-        <h3>{first.handId ? (first.handSequence != null ? '第 '+first.handSequence+' 手' : '牌局流水') : '账户变动'}</h3>
+        <h3>{first.handId ? (first.handSequence != null ? '第 '+first.handSequence+' 手' : '历史牌局流水') : '账户变动'}</h3>
         {first.handId && <div className="ledger-hole">{first.holeCards?.length === 2
           ? <>我的底牌 {first.holeCards.map(card=><Card key={card} value={card} small/>)}</>
           : '底牌未留存'}</div>}

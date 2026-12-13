@@ -15,7 +15,7 @@ services:
     restart: unless-stopped
     logging: {driver: json-file, options: {max-size: 10m, max-file: '3'}}
   app:
-    image: friends-holdem:1.4.0
+    image: friends-holdem:1.6.0
     build: .
     environment:
       DATABASE_URL: postgresql+psycopg://holdem:${POSTGRES_PASSWORD}@db:5432/holdem

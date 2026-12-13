@@ -10,7 +10,8 @@
 | 入座、准备、断线、倒计时与下一手 | `backend/app/room.py` | `backend/tests/test_room.py` |
 | HTTP 命令、WebSocket 推送、重连与鉴权 | `backend/app/main.py` | `backend/tests/test_api.py` |
 | 余额、流水与快照 | `backend/app/persistence.py`、`backend/app/db.py`，表结构迁移在 `backend/alembic/versions/` | `backend/tests/test_api.py`、`backend/tests/test_operations.py` |
-| 牌桌布局、动作反馈与个人流水 | `frontend/src/` 下的 `main.tsx`、`style.css`、`PotChips.tsx`、`tableFeedback.ts` 和 `PersonalLedger.tsx` | `frontend/tests/`、`tests/e2e/` |
+| 牌桌、操作区、头像与手牌历史 | `frontend/src/` 下的 `Table.tsx`、`ActionDock.tsx`、`Avatar.tsx`、`HandHistory.tsx` 和 `style.css` | `frontend/tests/`、`tests/e2e/` |
+| 管理台、个人流水与动作反馈 | `frontend/src/` 下的 `Admin.tsx`、`PersonalLedger.tsx`、`PotChips.tsx` 和 `tableFeedback.ts` | `frontend/tests/`、`tests/e2e/` |
 
 ## 本地启动
 

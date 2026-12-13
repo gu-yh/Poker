@@ -18,15 +18,16 @@ from urllib.parse import urlparse
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError, VerificationError
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import JSONResponse, FileResponse
+from fastapi.responses import JSONResponse, FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.exceptions import RequestValidationError
-from sqlalchemy import select, text, update, func
+from sqlalchemy import select, text, update, func, delete
 from sqlalchemy.exc import SQLAlchemyError
-from .db import DB, engine, User, Session, Room, Hand, Ledger, Command, Outbox, Audit, utcnow
+from .db import DB, engine, User, Session, Room, Hand, Action, Account, Ledger, Command, Outbox, Audit, utcnow
 from .persistence import load, save, move, audit_ledger
 from . import game, room
 from .bootstrap import ensure_admin
+from .avatars import parse_avatar
 from .game import require, RuleError
 
 logging.basicConfig(level=logging.INFO,format='%(asctime)s %(levelname)s %(name)s %(message)s')
@@ -66,7 +67,7 @@ def money_json(v,key=''):
     return str(v) if type(v) is int and key in money_keys else v
 
 def public_user(u):
-    return dict(id=u.id,username=u.username,nickname=u.nickname,role=u.role,balance=str(u.balance),balanceVersion=u.balance_version,profit=str(u.profit),mustChangePassword=u.must_change_password,disabled=u.disabled,deleted=u.deleted,createdAt=u.created_at.isoformat())
+    return dict(id=u.id,username=u.username,nickname=u.nickname,avatar=u.avatar,role=u.role,balance=str(u.balance),balanceVersion=u.balance_version,profit=str(u.profit),mustChangePassword=u.must_change_password,disabled=u.disabled,deleted=u.deleted,createdAt=u.created_at.isoformat())
 
 def origin_allowed(origin,host,scheme):
     if not origin: return False
@@ -128,10 +129,10 @@ def snapshot(db,r,uid,users=None):
     seats=[]
     for no,s in sorted(r['seats'].items(),key=lambda x:int(x[0])):
         u=users[s['userId']]; m=r['members'].get(u.id,{})
-        seats.append(dict(**s,nickname=u.nickname,balance=str(u.balance),profit=str(u.profit),online=m.get('online',False)))
+        seats.append(dict(**s,nickname=u.nickname,avatar=u.avatar,balance=str(u.balance),profit=str(u.profit),online=m.get('online',False)))
     m=r['members'].get(uid,{})
     return money_json(dict(phase=r['phase'],version=r['version'],config=r['config'],paused=r['paused'],deadline=r['deadline'],
-           sequence=r['sequence'],seats=seats,onlineCount=sum(x['online'] and x['inRoom'] for x in r['members'].values()),
+           resetVersion=r.get('resetVersion',0),sequence=r['sequence'],seats=seats,onlineCount=sum(x['online'] and x['inRoom'] for x in r['members'].values()),
            spectatorCount=sum(x['online'] and x['inRoom'] and not room.seat_for(r,u) for u,x in r['members'].items()),
            logs=r['logs'],hand=None if r.get('maintenance') else game.filtered_hand(r['hand'],uid),me=dict(**public_user(users[uid]),inRoom=m.get('inRoom',True),connectionEpoch=m.get('epoch',0),leaveRequested=m.get('leaveRequested',False)),
            recoveryUntil=r.get('recoveryUntil',0),maintenance=r.get('maintenance'),serverTime=time.time()))
@@ -232,7 +233,7 @@ async def recover(db,row,r):
     for uid,m in r['members'].items():
         m.update(online=False,lastSeen=now,disconnectedAt=now)
         s=room.seat_for(r,uid)
-        if s and not game.involved(r,uid): s.update(ready=False,readyDeadline=now+30+r['config']['readyTimeoutSeconds'])
+        if s and not s.get('awayUntil') and not game.involved(r,uid): s.update(ready=False,readyDeadline=now+30+r['config']['readyTimeoutSeconds'])
     if r['version']>0:
         r['recoveryUntil']=now+30
         if game.active(r) and r['hand']['status'] in ('VOTING','RUNOUT'):
@@ -329,7 +330,7 @@ async def lifespan(app):
         except asyncio.CancelledError: pass
     owner.close(); engine.dispose()
 
-app=FastAPI(lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
+app=FastAPI(version='1.6.0',lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 
 @app.middleware('http')
 async def security(request,call_next):
@@ -378,7 +379,7 @@ def live(): return ok({'status':'alive'})
 def readiness():
     require(ready,'ROOM_RECOVERING','房间尚未就绪',503)
     with DB() as db: db.execute(text('SELECT 1'))
-    return ok({'status':'ready','database':'ok','workerCount':1})
+    return ok({'status':'ready','database':'ok','workerCount':1,'version':app.version})
 
 @app.post('/api/v1/auth/login')
 async def login(req:Request):
@@ -453,11 +454,11 @@ def balance_transaction(token,csrf,data,name,rid,digest):
         u,session=authenticate(db,token);uid=u.id
         require(hmac.compare_digest(csrf,session.csrf),'CSRF_FAILED','安全校验失败，请重新连接',403)
         m=r['members'].get(uid,{})
-        require(data.get('connectionEpoch')==m.get('epoch') and m.get('online'),'STALE_CONNECTION','牌桌连接已被接管或断开，请重新连接')
         previous=db.scalar(select(Command).where(Command.user_id==uid,Command.request_id==rid))
         if previous:
             require(previous.payload_hash==digest,'IDEMPOTENCY_CONFLICT','相同 requestId 不能更改请求内容')
             return previous.response
+        require(data.get('connectionEpoch')==m.get('epoch') and m.get('online'),'STALE_CONNECTION','牌桌连接已被接管或断开，请重新连接')
         require(time.time()>=r.get('recoveryUntil',0),'ROOM_RECOVERING','服务恢复中，请等待重连窗口结束',503)
         require(not r.get('maintenance'),'ROOM_MAINTENANCE','房间维护中',503)
         require(m.get('inRoom'),'NOT_IN_ROOM','请先重新进入房间')
@@ -480,9 +481,9 @@ def balance_transaction(token,csrf,data,name,rid,digest):
             move(db,uid,-n,'system','SELF_REDUCE',actor=uid,reason='玩家主动减少虚拟筹码',request_id=rid)
             game.log(r,f'{u.nickname} 减少筹码 {n}')
             seat=game.seat_for(r,uid)
-            if seat and u.balance<r['config']['bigBlind']:
+            if seat and not seat.get('awayUntil') and u.balance<r['config']['bigBlind']:
                 seat.update(ready=False,readyDeadline=time.time()+r['config']['readyTimeoutSeconds'])
-        room.cancel_start(r);room.reevaluate(r,all_users(db),time.time())
+        room.reevaluate(r,all_users(db),time.time())
         save(db,row,r,'BALANCE_UPDATED',uid,rid)
         result=ok(dict(requestId=rid,balance=str(u.balance),balanceVersion=u.balance_version),r['version'])
         db.add(Command(user_id=uid,request_id=rid,payload_hash=digest,response=result))
@@ -522,11 +523,11 @@ async def commands(req:Request):
                 u,_=auth_request(db,req); uid=u.id
                 command_limit(uid)
                 row,r=load(db); m=r['members'].get(uid,{})
-                require(data.get('connectionEpoch')==m.get('epoch') and m.get('online'),'STALE_CONNECTION','牌桌连接已被接管或断开，请重新连接')
                 old=db.scalar(select(Command).where(Command.user_id==uid,Command.request_id==rid))
                 if old:
                     require(old.payload_hash==digest,'IDEMPOTENCY_CONFLICT','相同 requestId 不能更改请求内容')
                     return old.response,None,None
+                require(data.get('connectionEpoch')==m.get('epoch') and m.get('online'),'STALE_CONNECTION','牌桌连接已被接管或断开，请重新连接')
                 require(time.time()>=r.get('recoveryUntil',0),'ROOM_RECOVERING','服务恢复中，请等待重连窗口结束',503)
                 require(not r.get('maintenance'),'ROOM_MAINTENANCE','房间维护中',503)
                 require(name=='VOTE_RUNS' or data.get('expectedVersion')==r['version'],'STATE_CONFLICT','牌桌状态已更新，请查看后重新确认')
@@ -547,11 +548,61 @@ async def commands(req:Request):
     logger.info('command requestId=%s handId=%s version=%s',rid,hand_id,room_version)
     await broadcast(); return result
 
-@app.get('/api/v1/room/hands')
-def hands(req:Request,page:int=1):
+@app.put('/api/v1/me/avatar')
+async def change_avatar(req:Request):
+    data=await req.json()
+    require('avatar' in data,'INVALID_AVATAR','请选择头像',422)
+    def transaction():
+        with DB.begin() as db:
+            user,_=auth_request(db,req)
+            throttle(('avatar',user.id),12,60)
+            avatar,png=parse_avatar(data['avatar'])
+            row,r=load(db)
+            user.avatar=avatar
+            user.avatar_png=png
+            save(db,row,r,'MEMBERS_CHANGED')
+            return ok(dict(avatar=avatar))
+    result=await asyncio.to_thread(transaction)
+    schedule_broadcast()
+    return result
+
+@app.get('/api/v1/avatars/{uid}/{digest}')
+def avatar_image(req:Request,uid:str,digest:str):
     with DB() as db:
         auth_request(db,req)
-        hs=db.scalars(select(Hand).order_by(Hand.sequence_no.desc()).offset(max(0,page-1)*20).limit(20))
+        image=db.scalar(select(User.avatar_png).where(User.id==uid,User.avatar==digest,User.deleted==False))
+        require(image is not None,'AVATAR_NOT_FOUND','头像不存在',404)
+        return Response(image,media_type='image/png')
+
+@app.get('/api/v1/room/standings')
+def standings(req:Request,days:int=0):
+    require(days in (0,1,7,30),'INVALID_RANGE','时间范围无效',422)
+    with DB() as db:
+        auth_request(db,req)
+        rows=db.execute(text("""
+            SELECT users.id, users.nickname, users.avatar, count(*) AS hands,
+                   count(*) FILTER (WHERE net > 0) AS wins, sum(net) AS profit,
+                   greatest(max(net),0) AS best
+            FROM hands
+            CROSS JOIN LATERAL json_each(hands.snapshot->'players') AS player
+            CROSS JOIN LATERAL (SELECT CAST(player.value->>'net' AS bigint) AS net) AS score
+            JOIN users ON users.id=player.key
+            WHERE hands.status='SETTLED' AND NOT users.deleted
+              AND (:days=0 OR hands.created_at >= now() - :days * interval '1 day')
+            GROUP BY users.id ORDER BY profit DESC, wins DESC, users.id
+        """),dict(days=days))
+        return ok([dict(id=row.id,nickname=row.nickname,avatar=row.avatar,hands=row.hands,
+                        wins=row.wins,profit=str(row.profit),best=str(row.best)) for row in rows])
+
+@app.get('/api/v1/room/hands')
+def hands(req:Request,page:int=1,before:int|None=None,mine:bool=False,sequence:int|None=None):
+    with DB() as db:
+        user,_=auth_request(db,req)
+        query=select(Hand.id,Hand.sequence_no,Hand.status,Hand.created_at)
+        if mine: query=query.where(Hand.snapshot['players'][user.id]['id'].as_string()==user.id)
+        if sequence is not None: query=query.where(Hand.sequence_no==sequence)
+        if before is not None: query=query.where(Hand.sequence_no<before)
+        hs=db.execute(query.order_by(Hand.sequence_no.desc()).offset(max(0,page-1)*20).limit(20))
         return ok([dict(id=h.id,sequence=h.sequence_no,status=h.status,createdAt=h.created_at.isoformat()) for h in hs])
 @app.get('/api/v1/room/hands/{hid}')
 def hand_detail(hid:str,req:Request):
@@ -644,7 +695,7 @@ async def edit_user(uid:str,req:Request):
                     if s:
                         if game.involved(r,uid): s['sitOut']=True
                         else: del r['seats'][str(s['seatNo'])]
-                    room.cancel_start(r)
+                    if s and not s.get('awayUntil'): room.cancel_start(r)
                 save(db,row,r,'MEMBERS_CHANGED')
                 db.add(Audit(actor_id=admin.id,operation='DELETE_USER' if u.deleted else 'EDIT_USER',target_id=uid,data=data))
         await asyncio.to_thread(transaction)
@@ -689,7 +740,7 @@ async def chips(uid:str,req:Request):
                 require(0<=target<2**63,'INVALID_AMOUNT','不能产生负余额或溢出',422)
                 require(target<=u.balance or target<=game.LIMIT,'INVALID_AMOUNT','增资后余额不得超过10亿',422)
                 before=u.balance; move(db,uid,target-u.balance,'system','ADMIN_ADJUST',actor=admin.id,reason=reason,request_id=rid)
-                room.cancel_start(r); room.reevaluate(r,all_users(db),time.time()); save(db,row,r,'ROOM_UPDATED',admin.id,rid)
+                room.reevaluate(r,all_users(db),time.time()); save(db,row,r,'ROOM_UPDATED',admin.id,rid)
                 result=ok(dict(before=str(before),after=str(target),balanceVersion=u.balance_version))
                 db.add(Command(user_id=admin.id,request_id=rid,payload_hash=digest,response=result))
                 db.add(Audit(actor_id=admin.id,operation='CHIPS',target_id=uid,data=dict(before=str(before),after=str(target),reason=reason,requestId=rid)))
@@ -733,10 +784,10 @@ async def bulk_set_chips(req:Request):
                     move(db,u.id,target-before,'system','ADMIN_ADJUST',actor=admin.id,reason=reason,request_id=rid)
                     changes.append(dict(userId=u.id,before=str(before),after=str(target)))
                 now=time.time()
-                for seat in r['seats'].values():
+                for seat in room.playing_seats(r):
                     if target<r['config']['bigBlind']:
                         seat.update(ready=False,readyDeadline=now+r['config']['readyTimeoutSeconds'])
-                room.cancel_start(r);room.reevaluate(r,all_users(db),now)
+                room.reevaluate(r,all_users(db),now)
                 game.log(r,f'管理员将全部 {len(users)} 个账号的筹码统一设置为 {target}')
                 save(db,row,r,'ROOM_UPDATED',admin.id,rid)
                 result=ok(dict(count=len(users),amount=str(target),changes=changes),r['version'])
@@ -789,7 +840,7 @@ def admin_audit(req:Request,page:int=1):
 def admin_room(req:Request):
     with DB() as db:
         auth_request(db,req,admin=True); row=db.get(Room,1); r=row.snapshot
-        return ok(money_json(dict(phase=r['phase'],version=r['version'],paused=r['paused'],config=r['config'],maintenance=r.get('maintenance'),recoveryUntil=r.get('recoveryUntil'),onlineCount=sum(m['online'] and m['inRoom'] for m in r['members'].values()),handId=r['hand']['id'] if r['hand'] else None,lastCommandAt=last_command,database='ok')))
+        return ok(money_json(dict(phase=r['phase'],sequence=r['sequence'],version=r['version'],paused=r['paused'],config=r['config'],maintenance=r.get('maintenance'),recoveryUntil=r.get('recoveryUntil'),onlineCount=sum(m['online'] and m['inRoom'] for m in r['members'].values()),handId=r['hand']['id'] if r['hand'] else None,lastCommandAt=last_command,database='ok')))
 @app.patch('/api/v1/admin/room/config')
 async def config(req:Request):
     data=await req.json(); c=data.get('config'); require(isinstance(c,dict),'INVALID_CONFIG','配置格式错误',422)
@@ -804,10 +855,48 @@ async def config(req:Request):
                 require(data.get('expectedVersion')==r['version'],'STATE_CONFLICT','配置版本已变化')
                 require(all(int(no)<=c['maxSeats'] for no in r['seats']),'SEATS_OCCUPIED','缩减的座位仍有人占用')
                 before=r['config']; room.cancel_start(r); r['config']=c
-                for s in r['seats'].values(): s.update(ready=False,readyDeadline=time.time()+c['readyTimeoutSeconds'])
+                for s in room.playing_seats(r): s.update(ready=False,readyDeadline=time.time()+c['readyTimeoutSeconds'])
                 save(db,row,r); db.add(Audit(actor_id=admin.id,operation='CONFIG',data={'before':before,'after':c}))
         await asyncio.to_thread(transaction)
     await broadcast(); return ok()
+@app.post('/api/v1/admin/room/reset')
+async def reset_table(req:Request):
+    data=await req.json()
+    rid=data.get('requestId')
+    require(isinstance(rid,str) and re.fullmatch(r'[A-Za-z0-9_-]{8,100}',rid),'INVALID_REQUEST_ID','requestId 无效',422)
+    require(data.get('confirmation')=='重置牌桌','CONFIRM_REQUIRED','请输入“重置牌桌”',422)
+    digest=hashlib.sha256(json.dumps(['RESET_TABLE',data],sort_keys=True).encode()).hexdigest()
+    def transaction():
+        with DB.begin() as db:
+            row,r=load(db)
+            admin,_=auth_request(db,req,admin=True)
+            previous=db.scalar(select(Command).where(Command.user_id==admin.id,Command.request_id==rid))
+            if previous:
+                require(previous.payload_hash==digest,'IDEMPOTENCY_CONFLICT','请求内容冲突')
+                return previous.response
+            require(ready and not r.get('maintenance') and time.time()>=r.get('recoveryUntil',0),
+                    'ROOM_RECOVERING','维护或恢复期间不可重置',503)
+            require(r['phase'] in ('WAITING','STARTING','RESULT') and not game.active(r),
+                    'HAND_IN_PROGRESS','请等待本手结算后再重置')
+            require(type(data.get('expectedVersion')) is int and data['expectedVersion']==row.version,
+                    'STATE_CONFLICT','牌桌状态已变化，请重新确认')
+            require(not db.scalar(select(Hand.id).where(Hand.status.notin_(['SETTLED','VOID'])).limit(1))
+                    and not db.scalar(select(Account.id).where(Account.id.like('pot:%'),Account.balance!=0).limit(1)),
+                    'HAND_IN_PROGRESS','存在未结算的手牌或底池，不能重置')
+            db.execute(delete(Action))
+            count=db.execute(delete(Hand)).rowcount
+            fresh=game.new_room()
+            fresh.update(config=r['config'],members=r['members'],paused=r['paused'],resetVersion=row.version+1)
+            save(db,row,fresh,'TABLE_RESET',admin.id,rid)
+            result=ok(dict(deletedHands=count),row.version)
+            db.add(Command(user_id=admin.id,request_id=rid,payload_hash=digest,response=result))
+            db.add(Audit(actor_id=admin.id,operation='RESET_TABLE',data=dict(deletedHands=count,requestId=rid)))
+            return result
+    async with lock:
+        result=await asyncio.to_thread(transaction)
+    await broadcast()
+    return result
+
 @app.post('/api/v1/admin/room/{op}')
 async def pause_resume(op:str,req:Request):
     require(op in ('pause','resume'),'NOT_FOUND','接口不存在',404)
@@ -834,8 +923,8 @@ async def ws_room(ws:WebSocket):
                     require(sum(x['online'] and x['inRoom'] for x in r['members'].values())<50 or m['online'],'ROOM_FULL','在线人数达到50人上限')
                     m['epoch']+=1; epoch=m['epoch']; m.update(online=True,lastSeen=time.time(),disconnectedAt=None)
                     seat=game.seat_for(r,uid)
-                    if seat and not seat['ready'] and not game.involved(r,uid): seat['readyDeadline']=max(time.time(),r.get('recoveryUntil',0))+r['config']['readyTimeoutSeconds']
-                    room.cancel_start(r); room.reevaluate(r,all_users(db),time.time()); save(db,row,r,'MEMBERS_CHANGED')
+                    if seat and not seat.get('awayUntil') and not seat['ready'] and not game.involved(r,uid): seat['readyDeadline']=max(time.time(),r.get('recoveryUntil',0))+r['config']['readyTimeoutSeconds']
+                    room.reevaluate(r,all_users(db),time.time()); save(db,row,r,'MEMBERS_CHANGED')
                 return uid,epoch
             uid,epoch=await asyncio.to_thread(connect_transaction)
             old=connections.get(uid)
@@ -878,7 +967,7 @@ async def ws_room(ws:WebSocket):
                                 m.update(online=False,disconnectedAt=time.time())
                                 s=game.seat_for(r,uid)
                                 if s and not game.involved(r,uid): s['ready']=False
-                                room.cancel_start(r); save(db,row,r,'MEMBERS_CHANGED')
+                                room.reevaluate(r,all_users(db),time.time()); save(db,row,r,'MEMBERS_CHANGED')
                     await asyncio.to_thread(disconnect_transaction)
                 await broadcast()
             except Exception: pass

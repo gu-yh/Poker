@@ -1,5 +1,14 @@
 import {test,expect} from 'vitest';
-import {fmt,integer,shortcut} from '../src/model';
+import {fmt,integer,shortcut,potShortcut} from '../src/model';
+test('pot bets use the pot after calling and never auto-clamp into an all-in',()=>{
+  const limits={toCall:'15',minRaiseTo:'40',maxRaiseTo:'100',raiseAllowed:true};
+  expect(potShortcut('半池','45','20',limits)).toEqual({target:'50',disabled:false});
+  expect(potShortcut('1/3池','45','20',limits).target).toBe('40');
+  expect(potShortcut('2/3池','46','20',limits).target).toBe('61');
+  expect(potShortcut('满池','80','20',limits)).toEqual({target:'115',disabled:true});
+  expect(potShortcut('半池','55','0',{...limits,toCall:'0',minRaiseTo:'10'}).target).toBe('28');
+  expect(potShortcut('满池','45','20',{...limits,raiseAllowed:false}).disabled).toBe(true);
+});
 test('amounts keep BIGINT precision',()=>{expect(fmt('9007199254740993')).toBe('9,007,199,254,740,993');expect(integer('1e3')).toBe(false);expect(integer('-1')).toBe(false);expect(integer('0.5')).toBe(false)});
 test('shortcuts never silently clamp',()=>{expect(shortcut(2,'30','10','50','100',true)).toEqual({target:'60',disabled:false});expect(shortcut(5,'30','10','50','100',true).disabled).toBe(true);expect(shortcut(2,'0','10','10','100',true).target).toBe('20');expect(shortcut(2,'10','10','20','100',false).disabled).toBe(true)});
 

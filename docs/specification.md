@@ -54,14 +54,17 @@
 | POST /api/v1/auth/change-password | oldPassword, newPassword；其他会话全部撤销，当前会话轮换 |
 | GET /api/v1/me/ledger | `page` 或 `beforeId` 查询本人流水，含牌局手数与本人底牌；详见 [API 说明](api.md#个人筹码流水) |
 | GET /api/v1/room/state | 当前用户过滤后的完整快照 |
-| GET /api/v1/room/hands | 分页公开手牌摘要 |
+| PUT /api/v1/me/avatar | 更新本人头像或恢复默认 |
+| GET /api/v1/avatars/{uid}/{digest} | 登录后获取头像缩略图 |
+| GET /api/v1/room/standings | 已结算牌局战绩 |
+| GET /api/v1/room/hands | 按手数和本人参赛状态筛选，分页公开手牌摘要 |
 | GET /api/v1/room/hands/{handId} | 按本手身份过滤的结果与牌面 |
 
 ### 房间命令
 
 统一 POST /api/v1/room/commands，正文含 requestId、command、handId（适用时）、connectionEpoch 和 payload。状态命令校验 expectedVersion，资金命令校验本人 expectedBalanceVersion；全下投票按当前手牌与投票资格校验。
 
-支持 ENTER_ROOM、TAKE_SEAT(seatNo)、LEAVE_SEAT、READY、CANCEL_READY、SPECTATE、LEAVE_ROOM、BUY_IN(amount)、REDUCE_CHIPS(amount)、SHOW_CARDS、VOTE_RUNS(count)、ACT(action,targetTotal?)。
+支持 ENTER_ROOM、TAKE_SEAT(seatNo)、LEAVE_SEAT、READY、CANCEL_READY、AWAY、RETURN、SPECTATE、LEAVE_ROOM、BUY_IN(amount)、REDUCE_CHIPS(amount)、SHOW_CARDS、VOTE_RUNS(count)、ACT(action,targetTotal?)。
 
 - ENTER_ROOM 在建立有效牌桌连接并拿到 connectionEpoch 后执行，重连恢复不必再次 ENTER_ROOM。
 - BUY_IN/REDUCE_CHIPS 校验本人余额版本；ENTER_ROOM 等状态命令校验房间版本。所有写命令均要求幂等。
@@ -100,6 +103,7 @@
 | PATCH /api/v1/admin/room/config | 更新允许配置及 expectedVersion |
 | POST /api/v1/admin/room/pause | 暂停下一手 |
 | POST /api/v1/admin/room/resume | 允许下一手 |
+| POST /api/v1/admin/room/reset | 结算后确认清除历史、释放座位并重置手数 |
 
 常用错误：401 AUTH_REQUIRED/SESSION_REVOKED；403 ADMIN_REQUIRED/MUST_CHANGE_PASSWORD；409 SEAT_TAKEN/STATE_CONFLICT/HAND_IN_PROGRESS/NOT_YOUR_TURN；422 INVALID_AMOUNT/INSUFFICIENT_CHIPS/ILLEGAL_RAISE；429 RATE_LIMITED；503 ROOM_RECOVERING。
 

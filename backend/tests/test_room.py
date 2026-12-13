@@ -58,6 +58,46 @@ def test_config_ranges():
     for change in [{'bigBlind':11},{'minBuyIn':199},{'maxSeats':1},{'actionTimeoutSeconds':9}]:
         with pytest.raises(RuleError):validate_config({**DEFAULT_CONFIG,**change})
 
+def test_spectator_does_not_delay_and_log_keeps_closing_call():
+    table,users=fixture(3)
+    command(table,users,'3','SPECTATE',{},0)
+    for uid in ['1','2']: command(table,users,uid,'READY',{},0)
+    command(table,users,'3','SPECTATE',{},2)
+    assert table['deadline']==3
+    tick(table,users,3)
+    hand=table['hand']
+    command(table,users,hand['actor'],'ACT',dict(action='RAISE_TO',targetTotal='30'),6)
+    command(table,users,hand['actor'],'ACT',dict(action='CALL'),7)
+    assert hand['status']=='FLOP'
+    assert '跟注 · 本次 20 · 本轮 30' in table['logs'][-1]
+
+def test_away_skips_hand_and_holds_seat_through_disconnect():
+    table,users=fixture(3)
+    command(table,users,'3','AWAY',{},0)
+    for uid in ['1','2']: command(table,users,uid,'READY',{},0)
+    tick(table,users,3)
+    assert set(table['hand']['players'])=={'1','2'}
+    command(table,users,'3','RETURN',{},4)
+    assert seat_for(table,'3')['waiting'] and not seat_for(table,'3')['ready']
+    command(table,users,'3','AWAY',{},5)
+    table['paused']=True
+    tick(table,users,100)
+    assert seat_for(table,'3')['awayUntil']==305
+    tick(table,users,305)
+    assert not seat_for(table,'3')
+
+def test_scheduled_away_does_not_fold_or_remove_current_player():
+    table,users=fixture(2)
+    for uid in users: command(table,users,uid,'READY',{},0)
+    tick(table,users,3)
+    actor=table['hand']['actor']
+    command(table,users,actor,'AWAY',{},5)
+    assert table['hand']['actor']==actor and not table['hand']['players'][actor]['folded']
+    command(table,users,actor,'ACT',dict(action='FOLD'),6)
+    tick(table,users,15)
+    assert seat_for(table,actor)['awayUntil']==306
+    assert table['phase']=='WAITING'
+
 def test_result_cancel_ready_survives_and_show_does_not_delay_start():
     r,us=fixture(2)
     for uid in us: command(r,us,uid,'READY',{},0)

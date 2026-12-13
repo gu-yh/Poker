@@ -106,6 +106,7 @@ def test_multiplayer_permissions_idempotency_and_restart_snapshot(env):
         admin=clients[0];acsrf=tokens[0]
         for i,cli in enumerate(clients[:3]):
             st=state(cli);r,body=command(cli,tokens[i],st,'BUY_IN',{'amount':str([200,400,600][i])})
+            if i==0: original_buy,receipt=body,r.json()
             assert r.status_code==200,r.text
             for _ in range(3):
                 retry=request(cli,'POST','/room/commands',tokens[i],json=body)
@@ -142,6 +143,8 @@ def test_multiplayer_permissions_idempotency_and_restart_snapshot(env):
         # New table connection takes over without exposing opponents.
         oldstate=state(admin)
         ws2=stack.enter_context(admin.websocket_connect('/ws/room',headers={'Origin':'http://testserver'}));msg=ws2.receive_json();assert msg['payload']['me']['connectionEpoch']>oldstate['me']['connectionEpoch']
+        assert request(admin,'POST','/room/commands',acsrf,json=original_buy).json()==receipt
+        assert state(admin)['me']['balance']==oldstate['me']['balance']
         r,_=command(admin,acsrf,oldstate,'SPECTATE');assert r.json()['error']['code']=='STALE_CONNECTION'
         st=state(admin);r,_=command(admin,acsrf,st,'SPECTATE');assert r.status_code==200
         st=state(admin);assert all(p['hole']==[None,None] for u,p in st['hand']['players'].items() if u!=uid)
@@ -385,6 +388,8 @@ def test_profit_is_game_only_reset_is_idempotent_and_next_hand_accumulates(env):
         save(db,row,fresh)
         ids=[u.id for u in users]
     # Reset while the hand is active: already accrued P&L clears; full result is next counted.
+    reset=dict(requestId=str(uuid.uuid4()),confirmation='重置牌桌',expectedVersion=state(c)['version'])
+    assert request(c,'POST','/admin/room/reset',csrf,json=reset).json()['error']['code']=='HAND_IN_PROGRESS'
     active_reset={'requestId':str(uuid.uuid4())}
     assert request(c,'POST','/admin/profits/reset',csrf,json=active_reset).status_code==200
     with DB.begin() as db:
@@ -410,3 +415,67 @@ def test_profit_is_game_only_reset_is_idempotent_and_next_hand_accumulates(env):
         audit_ledger(db)
     csrf=login(c,'parallel0','Parallel!987')
     assert request(c,'POST','/admin/profits/reset',csrf,json={'requestId':str(uuid.uuid4())}).status_code==403
+
+def test_avatar_history_and_table_reset(env):
+    import base64
+    from app.db import User,Hand,Action,Ledger,Audit
+    from app.persistence import audit_ledger,load,save
+    from app import game,room
+    client,db_factory=env
+    path='/admin/room/reset'
+    csrf=login(client,'parallel0','Parallel!987')
+    assert request(client,'POST',path,csrf,json={}).status_code==403
+    assert request(client,'PUT','/me/avatar',csrf,json={'avatar':'invalid'}).status_code==422
+    pixels=base64.b64encode(bytes(96*96*4)).decode()
+    assert request(client,'PUT','/me/avatar',csrf,json={'avatar':pixels}).status_code==200
+    player=state(client)['me']
+    image_path='/api/v1/avatars/'+player['id']+'/'+player['avatar']
+    assert client.get(image_path).content.startswith(b'\x89PNG')
+    assert request(client,'PUT','/me/avatar',csrf,json={'avatar':'🐼'}).status_code==200
+    assert client.get(image_path).status_code==404
+    csrf=login(client,'test_admin','TestAdmin!987')
+    mine=client.get('/api/v1/room/hands?mine=true').json()['data']
+    assert mine
+    number=mine[0]['sequence']
+    assert client.get(f'/api/v1/room/hands?sequence={number}').json()['data']==mine[:1]
+    ranks=client.get('/api/v1/room/standings?days=7').json()['data']
+    assert ranks and all('hole' not in entry and 'username' not in entry for entry in ranks)
+    def balances(db):
+        return sorted(db.execute(select(User.id,User.balance,User.profit,User.avatar)).all())
+    with db_factory() as db:
+        before=balances(db)
+        count=db.scalar(select(func.count()).select_from(Ledger))
+    body=dict(requestId=str(uuid.uuid4()),expectedVersion=state(client)['version'])
+    assert request(client,'POST',path,csrf,json=body).status_code==422
+    body['confirmation']='重置牌桌'
+    stale={**body,'expectedVersion':0}
+    assert request(client,'POST',path,csrf,json=stale).status_code==409
+    result=request(client,'POST',path,csrf,json=body)
+    assert result.status_code==200 and result.json()['data']['deletedHands']>0
+    assert client.get('/api/v1/room/hands/'+mine[0]['id']).status_code==404
+    assert client.get('/api/v1/room/standings').json()['data']==[]
+    assert state(client)['sequence']==0 and not state(client)['seats']
+    assert all(entry['holeCards'] is None for entry in client.get('/api/v1/me/ledger').json()['data'])
+    with db_factory.begin() as db:
+        assert before==balances(db)
+        assert db.scalar(select(func.count()).select_from(Ledger))==count
+        assert db.scalar(select(Action.id).limit(1)) is None
+        assert db.scalar(select(Hand.id).limit(1)) is None
+        audit_ledger(db)
+        row,table=load(db)
+        table['paused']=False
+        users={user.id:user for user in db.scalars(select(User).where(User.balance>=10,User.deleted==False,User.disabled==False).limit(2))}
+        assert len(users)==2
+        now=time.time()
+        for seat,uid in enumerate(users,1):
+            room.member(table,uid,now).update(online=True)
+            room.command(table,users,uid,'TAKE_SEAT',dict(seatNo=seat),now)
+            room.command(table,users,uid,'READY',{},now)
+        room.tick(table,users,table['deadline'])
+        room.command(table,users,table['hand']['actor'],'ACT',dict(action='FOLD'),now+6)
+        save(db,row,table)
+    assert request(client,'POST',path,csrf,json=body).json()==result.json()
+    assert client.get('/api/v1/room/hands').json()['data'][0]['sequence']==1
+    with db_factory() as db:
+        assert db.scalar(select(func.count()).select_from(Audit).where(Audit.operation=='RESET_TABLE'))==1
+        audit_ledger(db)

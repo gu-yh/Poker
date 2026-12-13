@@ -1,7 +1,7 @@
 import os
 import uuid
 from datetime import datetime, timezone
-from sqlalchemy import create_engine, String, BigInteger, Integer, Boolean, DateTime, JSON, ForeignKey, CheckConstraint, UniqueConstraint, Text
+from sqlalchemy import create_engine, String, BigInteger, Integer, Boolean, DateTime, JSON, ForeignKey, CheckConstraint, UniqueConstraint, Text, LargeBinary
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 
 def utcnow(): return datetime.now(timezone.utc)
@@ -12,6 +12,8 @@ class User(Base):
     username: Mapped[str]=mapped_column(String(32))
     normalized_username: Mapped[str]=mapped_column(String(32),unique=True)
     nickname: Mapped[str]=mapped_column(String(20))
+    avatar: Mapped[str|None]=mapped_column(String(64))
+    avatar_png: Mapped[bytes|None]=mapped_column(LargeBinary,deferred=True)
     password_hash: Mapped[str]=mapped_column(Text)
     role: Mapped[str]=mapped_column(String,default='player')
     balance: Mapped[int]=mapped_column(BigInteger,default=0)

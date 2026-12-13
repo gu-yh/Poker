@@ -351,3 +351,30 @@ body:has(.app){overflow:hidden}
 .ledger-balance {margin-top:3px}
 .ledger-reason {overflow-wrap:anywhere}
 .ledger-more {width:100%;margin-top:12px}
+.profile-avatar {overflow:hidden;line-height:1;vertical-align:middle}
+.profile-avatar img {display:block;width:100%;height:100%;object-fit:cover}
+.profile-avatar.avatar {display:inline-grid;place-items:center;width:30px;height:30px;border-radius:50%;background:#d9ba7620;color:var(--gold)}
+.large-avatar {display:grid;place-items:center;margin:10px auto;width:86px;height:86px;font-size:46px;border-radius:50%;background:#254937;border:2px solid #d9ba7680}
+.avatar-presets {display:grid;grid-template-columns:repeat(6,1fr);gap:5px;margin:18px 0}
+.avatar-presets button {padding:6px 0;font-size:clamp(18px,5vw,26px);min-width:0}
+.avatar-presets button[aria-pressed=true],.history-search button[aria-pressed=true] {color:#f7df9d;background:#584d2e;border-color:var(--gold)}
+.history-search {display:flex;gap:5px;margin-bottom:14px}
+.history-search input {min-width:0;flex:1;margin:0}
+.history-search button {padding:6px;white-space:nowrap;font-size:12px}
+.standings>div {display:flex;align-items:center;gap:9px;padding:12px 0;border-bottom:1px solid var(--line)}
+.standings>div>:first-child {color:var(--gold)}
+.standings>div>:last-child {margin-left:auto;text-align:right;flex-shrink:0}
+.standings b {overflow-wrap:anywhere}
+.standings small {display:block;font-size:11px;margin-top:5px;color:#adc1b1}
+.table-reset {border-top:1px solid #dc80644d;margin-top:28px;padding-top:20px;display:flex;align-items:center;gap:12px;justify-content:space-between;flex-wrap:wrap}
+.table-reset h3 {color:#efae98;margin:0}
+.table-reset p {color:#bbc8bd;margin:6px 0}
+.app .dropdown {max-height:70dvh;overflow-y:auto}
+.app .stable-dock .shortcuts button {white-space:nowrap;min-width:0}
+.app .stable-dock .shortcut-mode {color:var(--gold);border-color:#d9ba7650}
+@media(max-width:800px){
+  .app .stable-dock .shortcuts {display:grid;grid-template-columns:1.5fr 1.5fr repeat(4,1fr) 1.2fr;gap:3px}
+  .app .stable-dock .shortcuts button {padding:0;font-size:clamp(10px,2.8vw,13px)}
+  .app .stable-dock .room-actions {gap:5px}
+  .app .stable-dock .phase-control button {font-size:12px}
+}
